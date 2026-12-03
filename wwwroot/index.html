@@ -1,0 +1,462 @@
+<!DOCTYPE html>
+<html lang="tr" data-theme="light">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="theme-color" content="#0f172a">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <title>KolayPOS — Sade & Mobil Sipariş Sistemi</title>
+    <link rel="manifest" href="/manifest.json">
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='16' fill='%232563eb'/><text x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' font-size='36'>🍽️</text></svg>">
+    <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+    <!-- ÜST ÇUBUK -->
+    <header class="topbar">
+        <div class="topbar-left">
+            <div class="brand-badge">🍽️</div>
+            <div>
+                <div class="brand-title-row">
+                    <h1 id="brand-name">KolayPOS</h1>
+                    <span id="live-pill" class="live-pill online">● Canlı</span>
+                </div>
+                <p id="header-subtitle" class="brand-sub">Masa, Sipariş &amp; Mutfak</p>
+            </div>
+        </div>
+
+        <!-- MASAÜSTÜ SEKMELERİ -->
+        <nav id="desktop-nav" class="desktop-nav">
+            <button class="nav-tab active" data-view="tables">
+                <span>🪑</span> Masalar <span id="badge-tables-desk" class="nav-badge hidden">0</span>
+            </button>
+            <button class="nav-tab" data-view="order">
+                <span>🧾</span> Sipariş
+            </button>
+            <button class="nav-tab" data-view="kitchen">
+                <span>👨‍🍳</span> Mutfak <span id="badge-kitchen-desk" class="nav-badge warn hidden">0</span>
+            </button>
+            <button class="nav-tab" data-view="settings">
+                <span>⚙️</span> Özet &amp; Ayarlar
+            </button>
+        </nav>
+
+        <div class="topbar-actions">
+            <button id="btn-call-waiter-customer" class="btn btn-amber hidden" onclick="callWaiterFromCustomer()">
+                🔔 Garson Çağır
+            </button>
+            <button id="btn-connect-qr" class="btn btn-soft icon-text-btn" onclick="openConnectModal()" title="Telefondan Bağlan">
+                📱 <span class="hide-xs">Telefondan Aç</span>
+            </button>
+            <button id="btn-theme" class="btn btn-soft icon-only-btn" onclick="toggleTheme()" title="Tema Değiştir">
+                🌙
+            </button>
+        </div>
+    </header>
+
+    <!-- GARSON ÇAĞRI BİLDİRİM BARI -->
+    <div id="waiter-call-banner" class="waiter-banner hidden"></div>
+
+    <!-- ANA İÇERİK -->
+    <main class="main-wrap">
+        <!-- ================= 1. MASALAR EKRANI ================= -->
+        <section id="view-tables" class="view active">
+            <div class="section-toolbar">
+                <div class="toolbar-stats">
+                    <span id="tables-stats-text" class="stats-pill">Yükleniyor...</span>
+                    <div class="chip-group" id="table-filter-group">
+                        <button class="chip active" data-tfilter="all">Tümü</button>
+                        <button class="chip" data-tfilter="occupied">Dolu</button>
+                        <button class="chip" data-tfilter="empty">Boş</button>
+                    </div>
+                </div>
+                <button class="btn btn-primary btn-lg-touch" onclick="startQuickSale()">
+                    ⚡ Hızlı Satış (Gel-Al)
+                </button>
+            </div>
+
+            <div id="tables-grid" class="tables-grid"></div>
+        </section>
+
+        <!-- ================= 2. SİPARİŞ & SEPET EKRANI ================= -->
+        <section id="view-order" class="view">
+            <div class="order-layout">
+                <!-- SOL: MENÜ SEÇİMİ -->
+                <div class="menu-pane">
+                    <div class="order-top-strip">
+                        <button id="btn-back-tables" class="btn btn-soft" onclick="switchView('tables')">← Masalar</button>
+                        <div class="active-target-pill">
+                            <span id="active-target-label">Masa Seçin</span>
+                        </div>
+                        <input id="menu-search" type="search" class="search-input" placeholder="🔍 Ürün ara..." oninput="renderMenuItems()">
+                    </div>
+
+                    <div id="category-bar" class="category-bar"></div>
+                    <div id="menu-grid" class="menu-grid"></div>
+                </div>
+
+                <!-- SAĞ (MASAÜSTÜ) / ALT ÇEKMECE (MOBİL): SEPET VE HESAP -->
+                <div id="cart-backdrop" class="cart-backdrop hidden" onclick="toggleMobileCart(false)"></div>
+                <aside id="cart-panel" class="cart-panel">
+                    <div class="cart-header">
+                        <div>
+                            <h2 id="cart-title">Sepet &amp; Adisyon</h2>
+                            <span id="cart-subtitle" class="muted-sm">Ürün seçip gönderin</span>
+                        </div>
+                        <div style="display:flex;gap:6px;align-items:center;">
+                            <button id="btn-move-table" class="btn btn-soft btn-sm hidden" onclick="openMoveModal()" title="Masayı Değiştir">🔄 Taşı</button>
+                            <button id="btn-print-bill" class="btn btn-soft btn-sm hidden" onclick="printReceipt()" title="Adisyon / Fiş Yazdır">🖨️ Fiş</button>
+                            <button class="btn btn-soft mobile-only" onclick="toggleMobileCart(false)">✕ Kapat</button>
+                        </div>
+                    </div>
+
+                    <div class="cart-scroll">
+                        <!-- YENİ EKLENECEKLER (TASLAK) -->
+                        <div id="draft-section" class="cart-block hidden">
+                            <div class="block-label">
+                                <span>🆕 Mutfağa Gönderilecekler</span>
+                                <button class="link-btn danger" onclick="clearDraft()">Temizle</button>
+                            </div>
+                            <div id="draft-items-list" class="item-list"></div>
+                        </div>
+
+                        <!-- MEVCUT KAYITLI SİPARİŞLER -->
+                        <div id="existing-section" class="cart-block hidden">
+                            <div class="block-label">
+                                <span>📋 Masadaki Siparişler</span>
+                                <span id="existing-status-badge" class="status-tag">Açık</span>
+                            </div>
+                            <div id="existing-items-list" class="item-list"></div>
+                        </div>
+
+                        <div id="cart-empty-state" class="empty-cart">
+                            <div class="empty-icon">🛒</div>
+                            <p>Henüz ürün seçilmedi</p>
+                            <span>Soldaki menüden ürüne dokunarak ekleyin</span>
+                        </div>
+                    </div>
+
+                    <!-- ALT TOPLAM & SELF SERVİS & BUTONLAR -->
+                    <div class="cart-footer">
+                        <div class="self-service-box">
+                            <label class="switch-row">
+                                <input type="checkbox" id="chk-self-service" onchange="onSelfServiceToggle()">
+                                <span class="switch-label">🥡 Self Servis İndirimi</span>
+                            </label>
+                            <div id="self-service-controls" class="ss-controls hidden">
+                                <select id="ss-type" onchange="onSelfServiceParamsChange()">
+                                    <option value="percent">%</option>
+                                    <option value="fixed">TL</option>
+                                </select>
+                                <input id="ss-value" type="number" min="0" step="0.5" value="10" oninput="onSelfServiceParamsChange()">
+                            </div>
+                        </div>
+
+                        <div class="totals-lines">
+                            <div class="total-row">
+                                <span>Ara Toplam</span>
+                                <span id="lbl-subtotal">0,00 ₺</span>
+                            </div>
+                            <div id="row-discount" class="total-row discount hidden">
+                                <span>Self Servis İndirimi</span>
+                                <span id="lbl-discount">-0,00 ₺</span>
+                            </div>
+                            <div id="row-tax" class="total-row muted-row">
+                                <span id="lbl-tax-name">KDV (%10)</span>
+                                <span id="lbl-tax">0,00 ₺</span>
+                            </div>
+                            <div class="total-row grand">
+                                <span>Genel Toplam</span>
+                                <span id="lbl-grand-total">0,00 ₺</span>
+                            </div>
+                        </div>
+
+                        <div class="cart-buttons">
+                            <button id="btn-send-order" class="btn btn-success btn-block" onclick="sendOrder()" disabled>
+                                🚀 Siparişi Gönder
+                            </button>
+                            <div id="cashier-actions-row" class="two-col-btns hidden">
+                                <button id="btn-pay-order" class="btn btn-primary" onclick="openPayModal()">
+                                    💳 Ödeme Al
+                                </button>
+                                <button id="btn-cancel-order" class="btn btn-danger-soft" onclick="cancelActiveOrder()">
+                                    🗑️ İptal
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </aside>
+            </div>
+
+            <!-- MOBİL SABİT ALT SEPET ÇUBUĞU -->
+            <div id="mobile-cart-bar" class="mobile-cart-bar mobile-only" onclick="toggleMobileCart(true)">
+                <div class="mcb-info">
+                    <span id="mcb-count" class="mcb-badge">0</span>
+                    <div>
+                        <strong id="mcb-label">Sepeti Gör</strong>
+                        <small id="mcb-sub">Siparişi gönder veya öde</small>
+                    </div>
+                </div>
+                <div class="mcb-right">
+                    <span id="mcb-total" class="mcb-total">0,00 ₺</span>
+                    <span class="mcb-arrow">▲</span>
+                </div>
+            </div>
+        </section>
+
+        <!-- ================= 3. MUTFAK EKRANI ================= -->
+        <section id="view-kitchen" class="view">
+            <div class="section-toolbar">
+                <div class="chip-group" id="kitchen-station-group">
+                    <button class="chip active" data-station="Tümü">Tümü</button>
+                    <button class="chip" data-station="Mutfak">🍳 Mutfak</button>
+                    <button class="chip" data-station="Bar">☕ Bar / İçecek</button>
+                </div>
+                <div class="kitchen-tools">
+                    <button id="btn-sound-toggle" class="btn btn-soft" onclick="toggleSound()">🔔 Ses Açık</button>
+                    <button class="btn btn-soft" onclick="refreshAll()">🔄 Yenile</button>
+                </div>
+            </div>
+
+            <div id="kitchen-empty" class="empty-state hidden">
+                <div class="empty-icon">✨</div>
+                <h3>Bekleyen Sipariş Yok</h3>
+                <p>Yeni sipariş verildiğinde otomatik olarak burada görünecektir.</p>
+            </div>
+
+            <div id="kitchen-grid" class="kitchen-grid"></div>
+        </section>
+
+        <!-- ================= 4. ÖZET & AYARLAR EKRANI ================= -->
+        <section id="view-settings" class="view">
+            <div class="settings-grid">
+                <!-- BUGÜNÜN ÖZETİ -->
+                <div class="card">
+                    <div class="card-head">
+                        <h3>📊 Bugünün Satış Özeti</h3>
+                        <button class="btn btn-soft btn-sm" onclick="loadSummary()">Yenile</button>
+                    </div>
+                    <div id="summary-stats" class="kpi-grid"></div>
+                    <div id="recent-paid-list" class="recent-list"></div>
+                </div>
+
+                <!-- TELEFONDAN / TABLETTEN BAĞLAN -->
+                <div class="card">
+                    <div class="card-head">
+                        <h3>📱 Telefondan &amp; Tabletten Bağlan</h3>
+                    </div>
+                    <p class="muted-sm">Aynı Wi-Fi ağındaki herhangi bir telefon kamerasıyla QR kodu okutun veya adresi tarayıcıya yazın.</p>
+                    <div class="qr-connect-box">
+                        <div id="main-qr-holder" class="qr-svg-box"></div>
+                        <div class="qr-urls-box">
+                            <label class="field-label">Ana Bağlantı Adresi</label>
+                            <div class="copy-row">
+                                <input id="txt-primary-url" type="text" readonly aria-label="Ana Bağlantı Adresi">
+                                <button class="btn btn-primary btn-sm" onclick="copyPrimaryUrl()">Kopyala</button>
+                            </div>
+                            <div id="settings-ip-pills" class="chip-group" style="margin-top:8px;"></div>
+                            <label class="field-label" style="margin-top:10px;">Müşteri Masa QR Linki (Opsiyonel)</label>
+                            <div class="copy-row">
+                                <select id="sel-qr-table" onchange="updateCustomerQrPreview()"></select>
+                                <button class="btn btn-soft btn-sm" onclick="openCustomerQrLink()">Aç / Test Et</button>
+                            </div>
+                            <small id="lbl-customer-url" class="muted-sm mono-url"></small>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- İŞLETME, VERGİ & SELF SERVİS AYARLARI -->
+                <div class="card">
+                    <div class="card-head">
+                        <h3>🧾 İşletme, Vergi &amp; Self Servis</h3>
+                    </div>
+                    <div class="form-grid">
+                        <div class="form-field full">
+                            <label>İşletme Adı</label>
+                            <input id="set-business-name" type="text" placeholder="Örn: Lezzet Kafe">
+                        </div>
+                        <div class="form-field">
+                            <label>Vergi Tipi</label>
+                            <select id="set-tax-type">
+                                <option value="percent">Yüzde (%)</option>
+                                <option value="fixed">Sabit Tutar (TL)</option>
+                            </select>
+                        </div>
+                        <div class="form-field">
+                            <label>Vergi Oranı / Tutarı</label>
+                            <input id="set-tax-rate" type="number" min="0" step="0.5">
+                        </div>
+                        <div class="form-field full">
+                            <label>Vergi Hesaplama</label>
+                            <select id="set-tax-included">
+                                <option value="1">Fiyatlara Dahil (KDV İçinde)</option>
+                                <option value="0">Fiyatlara Hariç (Toplamın Üzerine Eklenir)</option>
+                            </select>
+                        </div>
+                        <div class="form-field">
+                            <label>Self Servis İndirim Tipi</label>
+                            <select id="set-ss-type">
+                                <option value="percent">Yüzde (%)</option>
+                                <option value="fixed">Sabit Tutar (TL)</option>
+                            </select>
+                        </div>
+                        <div class="form-field">
+                            <label>Varsayılan İndirim Değeri</label>
+                            <input id="set-ss-val" type="number" min="0" step="0.5">
+                        </div>
+                        <div class="form-field full">
+                            <label>Ayarlar PIN Kodu (İsteğe Bağlı — Boş bırakılırsa şifresiz)</label>
+                            <input id="set-admin-pin" type="password" inputmode="numeric" maxlength="8" placeholder="Örn: 1234 veya boş">
+                        </div>
+                    </div>
+                    <button class="btn btn-success btn-block" style="margin-top:12px;" onclick="saveSettings()">💾 Ayarları Kaydet</button>
+                </div>
+
+                <!-- MASALAR & MENÜ YÖNETİMİ -->
+                <div class="card">
+                    <div class="card-head">
+                        <h3>🪑 Masalar &amp; Menü Yönetimi</h3>
+                    </div>
+
+                    <div class="sub-card">
+                        <label class="field-label">Yeni Masa Ekle</label>
+                        <div class="copy-row">
+                            <input id="txt-new-table" type="text" placeholder="Örn: Teras 1">
+                            <button class="btn btn-primary btn-sm" onclick="addNewTable()">+ Ekle</button>
+                        </div>
+                        <div id="settings-tables-chips" class="tables-manage-chips"></div>
+                    </div>
+
+                    <div class="sub-card" style="margin-top:14px;">
+                        <label class="field-label">Menüye Ürün Ekle / Düzenle</label>
+                        <div class="menu-add-grid">
+                            <input id="txt-item-name" type="text" placeholder="Ürün adı">
+                            <input id="txt-item-cat" type="text" placeholder="Kategori (Örn: İçecekler)" list="cat-suggestions">
+                            <datalist id="cat-suggestions"></datalist>
+                            <input id="txt-item-price" type="number" min="0" step="0.5" placeholder="Fiyat (TL)">
+                            <select id="sel-item-station">
+                                <option value="Mutfak">Mutfak</option>
+                                <option value="Bar">Bar</option>
+                            </select>
+                            <button class="btn btn-success btn-sm" onclick="saveMenuItem()">+ Kaydet</button>
+                        </div>
+                        <div id="settings-menu-list" class="manage-menu-list"></div>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <!-- MOBİL ALT NAVİGASYON -->
+    <nav id="bottom-nav" class="bottom-nav">
+        <button class="bnav-btn active" data-view="tables">
+            <span class="bnav-ico">🪑</span>
+            <span class="bnav-lbl">Masalar</span>
+            <span id="badge-tables-mob" class="bnav-badge hidden">0</span>
+        </button>
+        <button class="bnav-btn" data-view="order">
+            <span class="bnav-ico">🧾</span>
+            <span class="bnav-lbl">Sipariş</span>
+        </button>
+        <button class="bnav-btn" data-view="kitchen">
+            <span class="bnav-ico">👨‍🍳</span>
+            <span class="bnav-lbl">Mutfak</span>
+            <span id="badge-kitchen-mob" class="bnav-badge warn hidden">0</span>
+        </button>
+        <button class="bnav-btn" data-view="settings">
+            <span class="bnav-ico">⚙️</span>
+            <span class="bnav-lbl">Ayarlar</span>
+        </button>
+    </nav>
+
+    <!-- ÖDEME ALMA MODALI -->
+    <div id="pay-modal" class="modal hidden" onclick="if(event.target===this) closePayModal()">
+        <div class="modal-card">
+            <div class="modal-head">
+                <h3>💳 Hesabı Kapat &amp; Ödeme Al</h3>
+                <button class="btn btn-soft btn-sm" onclick="closePayModal()">✕</button>
+            </div>
+            <div class="pay-summary">
+                <div id="pay-table-name" class="pay-table">Masa 1</div>
+                <div id="pay-amount-big" class="pay-amount">0,00 ₺</div>
+                <small id="pay-breakdown" class="muted-sm"></small>
+            </div>
+                <div class="pay-methods">
+                <button class="pay-btn cash" onclick="completePayment('Nakit')">
+                    <span>💵</span> Nakit Ödeme
+                </button>
+                <button class="pay-btn card-btn" onclick="completePayment('Kredi Kartı')">
+                    <span>💳</span> Kredi Kartı
+                </button>
+                <button class="pay-btn meal" onclick="completePayment('Yemek Kartı')">
+                    <span>🎫</span> Yemek Kartı
+                </button>
+                <button class="pay-btn split" onclick="completePayment('Nakit + Kart')">
+                    <span>🔀</span> Nakit + Kart
+                </button>
+            </div>
+            <button class="btn btn-soft btn-block" style="margin-top:10px;" onclick="printReceipt()">🖨️ Fiş / Adisyon Yazdır</button>
+        </div>
+    </div>
+
+    <!-- MASA TAŞIMA MODALI -->
+    <div id="move-modal" class="modal hidden" onclick="if(event.target===this) closeMoveModal()">
+        <div class="modal-card">
+            <div class="modal-head">
+                <h3>🔄 Masayı Taşı</h3>
+                <button class="btn btn-soft btn-sm" onclick="closeMoveModal()">✕</button>
+            </div>
+            <p class="muted-sm">Siparişi aktarmak istediğiniz boş masaya dokunun:</p>
+            <div id="move-tables-list" class="tables-manage-chips" style="margin-top:10px;"></div>
+        </div>
+    </div>
+
+    <!-- ÜRÜN NOTU MODALI -->
+    <div id="note-modal" class="modal hidden" onclick="if(event.target===this) closeNoteModal()">
+        <div class="modal-card">
+            <div class="modal-head">
+                <h3 id="note-modal-title">Ürün Notu</h3>
+                <button class="btn btn-soft btn-sm" onclick="closeNoteModal()">✕</button>
+            </div>
+            <div class="quick-notes">
+                <button class="chip" onclick="appendQuickNote('Acısız')">Acısız</button>
+                <button class="chip" onclick="appendQuickNote('Bol Acılı')">Bol Acılı</button>
+                <button class="chip" onclick="appendQuickNote('Soğansız')">Soğansız</button>
+                <button class="chip" onclick="appendQuickNote('Az Pişmiş')">Az Pişmiş</button>
+                <button class="chip" onclick="appendQuickNote('Çok Pişmiş')">Çok Pişmiş</button>
+                <button class="chip" onclick="appendQuickNote('Paket Olsun')">Paket Olsun</button>
+            </div>
+            <input id="txt-item-note" type="text" class="full-input" placeholder="Özel not yazın...">
+            <div class="modal-actions">
+                <button class="btn btn-primary btn-block" onclick="saveItemNote()">Kaydet</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- TELEFONDAN AÇ QR MODALI -->
+    <div id="connect-modal" class="modal hidden" onclick="if(event.target===this) closeConnectModal()">
+        <div class="modal-card">
+            <div class="modal-head">
+                <h3>📱 Telefondan / Tabletten Aç</h3>
+                <button class="btn btn-soft btn-sm" onclick="closeConnectModal()">✕</button>
+            </div>
+            <p class="muted-sm">Telefonunuz aynı Wi-Fi ağındaysa kamerayı aşağıdaki QR koda tutmanız yeterli:</p>
+            <div id="modal-qr-holder" class="qr-svg-box center-qr"></div>
+            <div class="copy-row" style="margin-top:12px;">
+                <input id="modal-primary-url" type="text" readonly aria-label="Telefon Bağlantı Adresi">
+                <button class="btn btn-primary btn-sm" onclick="copyPrimaryUrl()">Kopyala</button>
+            </div>
+            <div id="modal-ip-pills" class="chip-group" style="margin-top:10px;justify-content:center;"></div>
+        </div>
+    </div>
+
+    <!-- YAZDIRMA ALANI (SADECE YAZICI ÇIKTISINDA GÖRÜNÜR) -->
+    <section id="print-receipt" class="print-receipt"></section>
+
+    <!-- TOAST BİLDİRİM -->
+    <div id="toast-box" class="toast-box"></div>
+
+    <script src="/qr.js"></script>
+    <script src="/app.js"></script>
+</body>
+</html>

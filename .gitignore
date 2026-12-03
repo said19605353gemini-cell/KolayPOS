@@ -1,0 +1,17 @@
+# Build & publish çıktıları
+bin/
+obj/
+App/
+
+# Yerel SQLite veritabanı dosyaları
+Veri/
+*.db
+*.db-wal
+*.db-shm
+
+# IDE & sistem dosyaları
+.vs/
+*.user
+*.suo
+.DS_Store
+Thumbs.db
