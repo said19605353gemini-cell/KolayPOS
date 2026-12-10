@@ -3,8 +3,9 @@ bin/
 obj/
 App/
 
-# Yerel SQLite veritabanı dosyaları
+# Yerel veritabanı ve portable MariaDB dosyaları
 Veri/
+MariaDB/
 *.db
 *.db-wal
 *.db-shm

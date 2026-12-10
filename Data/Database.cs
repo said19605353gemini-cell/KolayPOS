@@ -1,5 +1,5 @@
 using System.Globalization;
-using Microsoft.Data.Sqlite;
+using MySqlConnector;
 
 namespace KolayPOS.Data;
 
@@ -126,97 +126,115 @@ public class DailySummaryDto
 
 public class Database
 {
+    private readonly string _serverConnectionString;
     private readonly string _connectionString;
 
-    public Database(string dbPath)
+    public Database(string serverConnectionString, string databaseConnectionString)
     {
-        _connectionString = new SqliteConnectionStringBuilder
-        {
-            DataSource = dbPath,
-            Mode = SqliteOpenMode.ReadWriteCreate,
-            Cache = SqliteCacheMode.Shared
-        }.ToString();
+        _serverConnectionString = serverConnectionString;
+        _connectionString = databaseConnectionString;
 
         Initialize();
     }
 
-    private SqliteConnection OpenConnection()
+    private MySqlConnection OpenConnection()
     {
-        var conn = new SqliteConnection(_connectionString);
+        var conn = new MySqlConnection(_connectionString);
         conn.Open();
-        using var pragma = conn.CreateCommand();
-        pragma.CommandText = "PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;";
-        pragma.ExecuteNonQuery();
         return conn;
     }
 
     private void Initialize()
     {
+        using (var srvConn = new MySqlConnection(_serverConnectionString))
+        {
+            srvConn.Open();
+            using var createDb = srvConn.CreateCommand();
+            createDb.CommandText = "CREATE DATABASE IF NOT EXISTS `kolaypos` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;";
+            createDb.ExecuteNonQuery();
+        }
+
         using var conn = OpenConnection();
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = """
+        var ddlStatements = new[]
+        {
+            """
             CREATE TABLE IF NOT EXISTS settings (
-                key TEXT PRIMARY KEY,
-                value TEXT NOT NULL
-            );
-
+                `key` VARCHAR(100) NOT NULL PRIMARY KEY,
+                `value` TEXT NOT NULL
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+            """,
+            """
             CREATE TABLE IF NOT EXISTS tables_list (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL UNIQUE,
-                sort_order INTEGER NOT NULL DEFAULT 0
-            );
-
+                id BIGINT AUTO_INCREMENT PRIMARY KEY,
+                name VARCHAR(120) NOT NULL UNIQUE,
+                sort_order INT NOT NULL DEFAULT 0
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+            """,
+            """
             CREATE TABLE IF NOT EXISTS menu_items (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL,
-                category TEXT NOT NULL,
-                price REAL NOT NULL,
-                station TEXT NOT NULL DEFAULT 'Mutfak',
-                available INTEGER NOT NULL DEFAULT 1
-            );
-
+                id BIGINT AUTO_INCREMENT PRIMARY KEY,
+                name VARCHAR(200) NOT NULL,
+                category VARCHAR(120) NOT NULL,
+                price DECIMAL(10,2) NOT NULL,
+                station VARCHAR(60) NOT NULL DEFAULT 'Mutfak',
+                available TINYINT(1) NOT NULL DEFAULT 1
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+            """,
+            """
             CREATE TABLE IF NOT EXISTS orders (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                table_name TEXT NOT NULL,
-                is_quick_sale INTEGER NOT NULL DEFAULT 0,
-                is_self_service INTEGER NOT NULL DEFAULT 0,
-                discount_type TEXT NOT NULL DEFAULT 'percent',
-                discount_value REAL NOT NULL DEFAULT 0,
-                tax_type TEXT NOT NULL DEFAULT 'percent',
-                tax_rate REAL NOT NULL DEFAULT 10,
-                tax_included INTEGER NOT NULL DEFAULT 1,
-                status TEXT NOT NULL DEFAULT 'open',
-                payment_method TEXT NOT NULL DEFAULT '',
-                paid_amount REAL NOT NULL DEFAULT 0,
-                note TEXT NOT NULL DEFAULT '',
-                waiter_call INTEGER NOT NULL DEFAULT 0,
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL,
-                closed_at TEXT
-            );
-
+                id BIGINT AUTO_INCREMENT PRIMARY KEY,
+                table_name VARCHAR(120) NOT NULL,
+                is_quick_sale TINYINT(1) NOT NULL DEFAULT 0,
+                is_self_service TINYINT(1) NOT NULL DEFAULT 0,
+                discount_type VARCHAR(20) NOT NULL DEFAULT 'percent',
+                discount_value DECIMAL(10,2) NOT NULL DEFAULT 0,
+                tax_type VARCHAR(20) NOT NULL DEFAULT 'percent',
+                tax_rate DECIMAL(10,2) NOT NULL DEFAULT 10,
+                tax_included TINYINT(1) NOT NULL DEFAULT 1,
+                status VARCHAR(20) NOT NULL DEFAULT 'open',
+                payment_method VARCHAR(60) NOT NULL DEFAULT '',
+                paid_amount DECIMAL(10,2) NOT NULL DEFAULT 0,
+                note VARCHAR(500) NOT NULL DEFAULT '',
+                waiter_call TINYINT(1) NOT NULL DEFAULT 0,
+                created_at VARCHAR(64) NOT NULL,
+                updated_at VARCHAR(64) NOT NULL,
+                closed_at VARCHAR(64) NULL,
+                INDEX idx_orders_status (status),
+                INDEX idx_orders_table_status (table_name, status),
+                INDEX idx_orders_closed_at (closed_at)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+            """,
+            """
             CREATE TABLE IF NOT EXISTS order_items (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                order_id INTEGER NOT NULL,
-                menu_item_id INTEGER,
-                name TEXT NOT NULL,
-                category TEXT NOT NULL,
-                station TEXT NOT NULL DEFAULT 'Mutfak',
-                unit_price REAL NOT NULL,
-                quantity REAL NOT NULL,
-                note TEXT NOT NULL DEFAULT '',
-                batch_no INTEGER NOT NULL DEFAULT 1,
-                kitchen_status TEXT NOT NULL DEFAULT 'pending',
-                created_at TEXT NOT NULL,
-                FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE
-            );
-            """;
-        cmd.ExecuteNonQuery();
+                id BIGINT AUTO_INCREMENT PRIMARY KEY,
+                order_id BIGINT NOT NULL,
+                menu_item_id BIGINT NULL,
+                name VARCHAR(200) NOT NULL,
+                category VARCHAR(120) NOT NULL,
+                station VARCHAR(60) NOT NULL DEFAULT 'Mutfak',
+                unit_price DECIMAL(10,2) NOT NULL,
+                quantity DECIMAL(10,2) NOT NULL,
+                note VARCHAR(500) NOT NULL DEFAULT '',
+                batch_no INT NOT NULL DEFAULT 1,
+                kitchen_status VARCHAR(20) NOT NULL DEFAULT 'pending',
+                created_at VARCHAR(64) NOT NULL,
+                INDEX idx_order_items_order_id (order_id),
+                CONSTRAINT fk_order_items_order FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+            """
+        };
+
+        foreach (var sql in ddlStatements)
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = sql;
+            cmd.ExecuteNonQuery();
+        }
 
         SeedDefaults(conn);
     }
 
-    private void SeedDefaults(SqliteConnection conn)
+    private void SeedDefaults(MySqlConnection conn)
     {
         var defaultSettings = new Dictionary<string, string>
         {
@@ -232,9 +250,9 @@ public class Database
         foreach (var kv in defaultSettings)
         {
             using var ins = conn.CreateCommand();
-            ins.CommandText = "INSERT OR IGNORE INTO settings (key, value) VALUES ($k, $v)";
-            ins.Parameters.AddWithValue("$k", kv.Key);
-            ins.Parameters.AddWithValue("$v", kv.Value);
+            ins.CommandText = "INSERT IGNORE INTO settings (`key`, `value`) VALUES (@k, @v)";
+            ins.Parameters.AddWithValue("@k", kv.Key);
+            ins.Parameters.AddWithValue("@v", kv.Value);
             ins.ExecuteNonQuery();
         }
 
@@ -250,9 +268,9 @@ public class Database
             for (int i = 0; i < tables.Count; i++)
             {
                 using var ins = conn.CreateCommand();
-                ins.CommandText = "INSERT INTO tables_list (name, sort_order) VALUES ($n, $s)";
-                ins.Parameters.AddWithValue("$n", tables[i]);
-                ins.Parameters.AddWithValue("$s", i + 1);
+                ins.CommandText = "INSERT INTO tables_list (name, sort_order) VALUES (@n, @s)";
+                ins.Parameters.AddWithValue("@n", tables[i]);
+                ins.Parameters.AddWithValue("@s", i + 1);
                 ins.ExecuteNonQuery();
             }
         }
@@ -287,11 +305,11 @@ public class Database
             foreach (var item in starters)
             {
                 using var ins = conn.CreateCommand();
-                ins.CommandText = "INSERT INTO menu_items (name, category, price, station, available) VALUES ($n, $c, $p, $s, 1)";
-                ins.Parameters.AddWithValue("$n", item.Name);
-                ins.Parameters.AddWithValue("$c", item.Cat);
-                ins.Parameters.AddWithValue("$p", (double)item.Price);
-                ins.Parameters.AddWithValue("$s", item.Station);
+                ins.CommandText = "INSERT INTO menu_items (name, category, price, station, available) VALUES (@n, @c, @p, @s, 1)";
+                ins.Parameters.AddWithValue("@n", item.Name);
+                ins.Parameters.AddWithValue("@c", item.Cat);
+                ins.Parameters.AddWithValue("@p", item.Price);
+                ins.Parameters.AddWithValue("@s", item.Station);
                 ins.ExecuteNonQuery();
             }
         }
@@ -300,8 +318,14 @@ public class Database
     public Dictionary<string, string> GetSettings()
     {
         using var conn = OpenConnection();
+        return GetSettingsInternal(conn);
+    }
+
+    private static Dictionary<string, string> GetSettingsInternal(MySqlConnection conn, MySqlTransaction? tx = null)
+    {
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT key, value FROM settings";
+        cmd.Transaction = tx;
+        cmd.CommandText = "SELECT `key`, `value` FROM settings";
         using var reader = cmd.ExecuteReader();
         var dict = new Dictionary<string, string>();
         while (reader.Read())
@@ -319,9 +343,9 @@ public class Database
         {
             using var cmd = conn.CreateCommand();
             cmd.Transaction = tx;
-            cmd.CommandText = "INSERT INTO settings (key, value) VALUES ($k, $v) ON CONFLICT(key) DO UPDATE SET value = excluded.value";
-            cmd.Parameters.AddWithValue("$k", kv.Key);
-            cmd.Parameters.AddWithValue("$v", kv.Value ?? "");
+            cmd.CommandText = "INSERT INTO settings (`key`, `value`) VALUES (@k, @v) ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)";
+            cmd.Parameters.AddWithValue("@k", kv.Key);
+            cmd.Parameters.AddWithValue("@v", kv.Value ?? "");
             cmd.ExecuteNonQuery();
         }
         tx.Commit();
@@ -371,10 +395,11 @@ public class Database
         var nextSort = Convert.ToInt32(maxCmd.ExecuteScalar());
 
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = "INSERT INTO tables_list (name, sort_order) VALUES ($n, $s); SELECT last_insert_rowid();";
-        cmd.Parameters.AddWithValue("$n", trimmed);
-        cmd.Parameters.AddWithValue("$s", nextSort);
-        var id = Convert.ToInt64(cmd.ExecuteScalar());
+        cmd.CommandText = "INSERT INTO tables_list (name, sort_order) VALUES (@n, @s)";
+        cmd.Parameters.AddWithValue("@n", trimmed);
+        cmd.Parameters.AddWithValue("@s", nextSort);
+        cmd.ExecuteNonQuery();
+        var id = cmd.LastInsertedId;
 
         return new TableDto { Id = id, Name = trimmed, SortOrder = nextSort };
     }
@@ -383,19 +408,19 @@ public class Database
     {
         using var conn = OpenConnection();
         using var nameCmd = conn.CreateCommand();
-        nameCmd.CommandText = "SELECT name FROM tables_list WHERE id = $id";
-        nameCmd.Parameters.AddWithValue("$id", id);
+        nameCmd.CommandText = "SELECT name FROM tables_list WHERE id = @id";
+        nameCmd.Parameters.AddWithValue("@id", id);
         var name = nameCmd.ExecuteScalar() as string;
         if (name == null) return false;
 
         using var openCheck = conn.CreateCommand();
-        openCheck.CommandText = "SELECT COUNT(*) FROM orders WHERE table_name = $n AND status = 'open'";
-        openCheck.Parameters.AddWithValue("$n", name);
+        openCheck.CommandText = "SELECT COUNT(*) FROM orders WHERE table_name = @n AND status = 'open'";
+        openCheck.Parameters.AddWithValue("@n", name);
         if (Convert.ToInt32(openCheck.ExecuteScalar()) > 0) return false;
 
         using var del = conn.CreateCommand();
-        del.CommandText = "DELETE FROM tables_list WHERE id = $id";
-        del.Parameters.AddWithValue("$id", id);
+        del.CommandText = "DELETE FROM tables_list WHERE id = @id";
+        del.Parameters.AddWithValue("@id", id);
         return del.ExecuteNonQuery() > 0;
     }
 
@@ -415,9 +440,9 @@ public class Database
                 Id = reader.GetInt64(0),
                 Name = reader.GetString(1),
                 Category = reader.GetString(2),
-                Price = Convert.ToDecimal(reader.GetDouble(3)),
+                Price = reader.GetDecimal(3),
                 Station = reader.GetString(4),
-                Available = reader.GetInt32(5) == 1
+                Available = ReadBool(reader, 5)
             });
         }
         return list;
@@ -426,29 +451,31 @@ public class Database
     public MenuItemDto UpsertMenuItem(MenuItemDto dto)
     {
         using var conn = OpenConnection();
+        var station = string.IsNullOrWhiteSpace(dto.Station) ? "Mutfak" : dto.Station.Trim();
         if (dto.Id > 0)
         {
             using var cmd = conn.CreateCommand();
-            cmd.CommandText = "UPDATE menu_items SET name = $n, category = $c, price = $p, station = $s, available = $a WHERE id = $id";
-            cmd.Parameters.AddWithValue("$id", dto.Id);
-            cmd.Parameters.AddWithValue("$n", dto.Name.Trim());
-            cmd.Parameters.AddWithValue("$c", dto.Category.Trim());
-            cmd.Parameters.AddWithValue("$p", (double)dto.Price);
-            cmd.Parameters.AddWithValue("$s", string.IsNullOrWhiteSpace(dto.Station) ? "Mutfak" : dto.Station.Trim());
-            cmd.Parameters.AddWithValue("$a", dto.Available ? 1 : 0);
+            cmd.CommandText = "UPDATE menu_items SET name = @n, category = @c, price = @p, station = @s, available = @a WHERE id = @id";
+            cmd.Parameters.AddWithValue("@id", dto.Id);
+            cmd.Parameters.AddWithValue("@n", dto.Name.Trim());
+            cmd.Parameters.AddWithValue("@c", dto.Category.Trim());
+            cmd.Parameters.AddWithValue("@p", dto.Price);
+            cmd.Parameters.AddWithValue("@s", station);
+            cmd.Parameters.AddWithValue("@a", dto.Available ? 1 : 0);
             cmd.ExecuteNonQuery();
             return dto;
         }
         else
         {
             using var cmd = conn.CreateCommand();
-            cmd.CommandText = "INSERT INTO menu_items (name, category, price, station, available) VALUES ($n, $c, $p, $s, $a); SELECT last_insert_rowid();";
-            cmd.Parameters.AddWithValue("$n", dto.Name.Trim());
-            cmd.Parameters.AddWithValue("$c", dto.Category.Trim());
-            cmd.Parameters.AddWithValue("$p", (double)dto.Price);
-            cmd.Parameters.AddWithValue("$s", string.IsNullOrWhiteSpace(dto.Station) ? "Mutfak" : dto.Station.Trim());
-            cmd.Parameters.AddWithValue("$a", dto.Available ? 1 : 0);
-            dto.Id = Convert.ToInt64(cmd.ExecuteScalar());
+            cmd.CommandText = "INSERT INTO menu_items (name, category, price, station, available) VALUES (@n, @c, @p, @s, @a)";
+            cmd.Parameters.AddWithValue("@n", dto.Name.Trim());
+            cmd.Parameters.AddWithValue("@c", dto.Category.Trim());
+            cmd.Parameters.AddWithValue("@p", dto.Price);
+            cmd.Parameters.AddWithValue("@s", station);
+            cmd.Parameters.AddWithValue("@a", dto.Available ? 1 : 0);
+            cmd.ExecuteNonQuery();
+            dto.Id = cmd.LastInsertedId;
             return dto;
         }
     }
@@ -457,8 +484,8 @@ public class Database
     {
         using var conn = OpenConnection();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = "DELETE FROM menu_items WHERE id = $id";
-        cmd.Parameters.AddWithValue("$id", id);
+        cmd.CommandText = "DELETE FROM menu_items WHERE id = @id";
+        cmd.Parameters.AddWithValue("@id", id);
         return cmd.ExecuteNonQuery() > 0;
     }
 
@@ -466,9 +493,9 @@ public class Database
     {
         using var conn = OpenConnection();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = "UPDATE menu_items SET available = $a WHERE id = $id";
-        cmd.Parameters.AddWithValue("$a", available ? 1 : 0);
-        cmd.Parameters.AddWithValue("$id", id);
+        cmd.CommandText = "UPDATE menu_items SET available = @a WHERE id = @id";
+        cmd.Parameters.AddWithValue("@a", available ? 1 : 0);
+        cmd.Parameters.AddWithValue("@id", id);
         return cmd.ExecuteNonQuery() > 0;
     }
 
@@ -482,18 +509,18 @@ public class Database
 
         using var chk = conn.CreateCommand();
         chk.Transaction = tx;
-        chk.CommandText = "SELECT COUNT(*) FROM orders WHERE table_name = $t AND status = 'open' AND id != $oid";
-        chk.Parameters.AddWithValue("$t", target);
-        chk.Parameters.AddWithValue("$oid", orderId);
+        chk.CommandText = "SELECT COUNT(*) FROM orders WHERE table_name = @t AND status = 'open' AND id != @oid";
+        chk.Parameters.AddWithValue("@t", target);
+        chk.Parameters.AddWithValue("@oid", orderId);
         if (Convert.ToInt32(chk.ExecuteScalar()) > 0)
             return null;
 
         using var upd = conn.CreateCommand();
         upd.Transaction = tx;
-        upd.CommandText = "UPDATE orders SET table_name = $t, is_quick_sale = 0, updated_at = $now WHERE id = $oid AND status = 'open'";
-        upd.Parameters.AddWithValue("$t", target);
-        upd.Parameters.AddWithValue("$now", DateTime.Now.ToString("O"));
-        upd.Parameters.AddWithValue("$oid", orderId);
+        upd.CommandText = "UPDATE orders SET table_name = @t, is_quick_sale = 0, updated_at = @now WHERE id = @oid AND status = 'open'";
+        upd.Parameters.AddWithValue("@t", target);
+        upd.Parameters.AddWithValue("@now", DateTime.Now.ToString("O"));
+        upd.Parameters.AddWithValue("@oid", orderId);
         if (upd.ExecuteNonQuery() == 0)
             return null;
 
@@ -517,20 +544,20 @@ public class Database
     public OrderDto? GetOrderById(long id)
     {
         using var conn = OpenConnection();
-        return GetOrdersInternal(conn, "id = $id", new Dictionary<string, object> { ["$id"] = id }).FirstOrDefault();
+        return GetOrdersInternal(conn, "id = @id", new Dictionary<string, object> { ["@id"] = id }).FirstOrDefault();
     }
 
     public OrderDto? GetOpenOrderByTable(string tableName)
     {
         using var conn = OpenConnection();
-        return GetOrdersInternal(conn, "table_name = $t AND status = 'open'", new Dictionary<string, object> { ["$t"] = tableName }).FirstOrDefault();
+        return GetOrdersInternal(conn, "table_name = @t AND status = 'open'", new Dictionary<string, object> { ["@t"] = tableName }).FirstOrDefault();
     }
 
     public OrderDto SendOrder(SendOrderRequest req)
     {
         using var conn = OpenConnection();
         using var tx = conn.BeginTransaction();
-        var settings = GetSettings();
+        var settings = GetSettingsInternal(conn, tx);
         var now = DateTime.Now.ToString("O");
 
         long orderId = req.OrderId ?? 0;
@@ -538,8 +565,8 @@ public class Database
         {
             using var findCmd = conn.CreateCommand();
             findCmd.Transaction = tx;
-            findCmd.CommandText = "SELECT id FROM orders WHERE table_name = $t AND status = 'open' LIMIT 1";
-            findCmd.Parameters.AddWithValue("$t", req.TableName.Trim());
+            findCmd.CommandText = "SELECT id FROM orders WHERE table_name = @t AND status = 'open' LIMIT 1";
+            findCmd.Parameters.AddWithValue("@t", req.TableName.Trim());
             var found = findCmd.ExecuteScalar();
             if (found != null && found != DBNull.Value)
                 orderId = Convert.ToInt64(found);
@@ -564,20 +591,20 @@ public class Database
             insOrder.Transaction = tx;
             insOrder.CommandText = """
                 INSERT INTO orders (table_name, is_quick_sale, is_self_service, discount_type, discount_value, tax_type, tax_rate, tax_included, status, note, created_at, updated_at)
-                VALUES ($t, $qs, $ss, $dt, $dv, $tt, $tr, $ti, 'open', $note, $now, $now);
-                SELECT last_insert_rowid();
+                VALUES (@t, @qs, @ss, @dt, @dv, @tt, @tr, @ti, 'open', @note, @now, @now);
                 """;
-            insOrder.Parameters.AddWithValue("$t", tableName);
-            insOrder.Parameters.AddWithValue("$qs", req.IsQuickSale ? 1 : 0);
-            insOrder.Parameters.AddWithValue("$ss", req.IsSelfService ? 1 : 0);
-            insOrder.Parameters.AddWithValue("$dt", discType);
-            insOrder.Parameters.AddWithValue("$dv", (double)discVal);
-            insOrder.Parameters.AddWithValue("$tt", taxType);
-            insOrder.Parameters.AddWithValue("$tr", (double)taxRate);
-            insOrder.Parameters.AddWithValue("$ti", taxInc ? 1 : 0);
-            insOrder.Parameters.AddWithValue("$note", req.Note ?? "");
-            insOrder.Parameters.AddWithValue("$now", now);
-            orderId = Convert.ToInt64(insOrder.ExecuteScalar());
+            insOrder.Parameters.AddWithValue("@t", tableName);
+            insOrder.Parameters.AddWithValue("@qs", req.IsQuickSale ? 1 : 0);
+            insOrder.Parameters.AddWithValue("@ss", req.IsSelfService ? 1 : 0);
+            insOrder.Parameters.AddWithValue("@dt", discType);
+            insOrder.Parameters.AddWithValue("@dv", discVal);
+            insOrder.Parameters.AddWithValue("@tt", taxType);
+            insOrder.Parameters.AddWithValue("@tr", taxRate);
+            insOrder.Parameters.AddWithValue("@ti", taxInc ? 1 : 0);
+            insOrder.Parameters.AddWithValue("@note", req.Note ?? "");
+            insOrder.Parameters.AddWithValue("@now", now);
+            insOrder.ExecuteNonQuery();
+            orderId = insOrder.LastInsertedId;
         }
         else
         {
@@ -585,19 +612,19 @@ public class Database
             updOrder.Transaction = tx;
             updOrder.CommandText = """
                 UPDATE orders
-                SET is_self_service = $ss,
-                    discount_type = $dt,
-                    discount_value = $dv,
-                    note = CASE WHEN $note != '' THEN $note ELSE note END,
-                    updated_at = $now
-                WHERE id = $id
+                SET is_self_service = @ss,
+                    discount_type = @dt,
+                    discount_value = @dv,
+                    note = CASE WHEN @note != '' THEN @note ELSE note END,
+                    updated_at = @now
+                WHERE id = @id
                 """;
-            updOrder.Parameters.AddWithValue("$id", orderId);
-            updOrder.Parameters.AddWithValue("$ss", req.IsSelfService ? 1 : 0);
-            updOrder.Parameters.AddWithValue("$dt", discType);
-            updOrder.Parameters.AddWithValue("$dv", (double)discVal);
-            updOrder.Parameters.AddWithValue("$note", req.Note ?? "");
-            updOrder.Parameters.AddWithValue("$now", now);
+            updOrder.Parameters.AddWithValue("@id", orderId);
+            updOrder.Parameters.AddWithValue("@ss", req.IsSelfService ? 1 : 0);
+            updOrder.Parameters.AddWithValue("@dt", discType);
+            updOrder.Parameters.AddWithValue("@dv", discVal);
+            updOrder.Parameters.AddWithValue("@note", req.Note ?? "");
+            updOrder.Parameters.AddWithValue("@now", now);
             updOrder.ExecuteNonQuery();
         }
 
@@ -605,8 +632,8 @@ public class Database
         {
             using var batchCmd = conn.CreateCommand();
             batchCmd.Transaction = tx;
-            batchCmd.CommandText = "SELECT COALESCE(MAX(batch_no), 0) FROM order_items WHERE order_id = $oid";
-            batchCmd.Parameters.AddWithValue("$oid", orderId);
+            batchCmd.CommandText = "SELECT COALESCE(MAX(batch_no), 0) FROM order_items WHERE order_id = @oid";
+            batchCmd.Parameters.AddWithValue("@oid", orderId);
             int maxBatch = Convert.ToInt32(batchCmd.ExecuteScalar());
             int nextBatch = maxBatch + 1;
 
@@ -617,18 +644,18 @@ public class Database
                 insItem.Transaction = tx;
                 insItem.CommandText = """
                     INSERT INTO order_items (order_id, menu_item_id, name, category, station, unit_price, quantity, note, batch_no, kitchen_status, created_at)
-                    VALUES ($oid, $mid, $n, $c, $st, $up, $qty, $note, $bno, 'pending', $now)
+                    VALUES (@oid, @mid, @n, @c, @st, @up, @qty, @note, @bno, 'pending', @now)
                     """;
-                insItem.Parameters.AddWithValue("$oid", orderId);
-                insItem.Parameters.AddWithValue("$mid", item.MenuItemId.HasValue ? item.MenuItemId.Value : DBNull.Value);
-                insItem.Parameters.AddWithValue("$n", item.Name);
-                insItem.Parameters.AddWithValue("$c", item.Category);
-                insItem.Parameters.AddWithValue("$st", string.IsNullOrWhiteSpace(item.Station) ? "Mutfak" : item.Station);
-                insItem.Parameters.AddWithValue("$up", (double)item.UnitPrice);
-                insItem.Parameters.AddWithValue("$qty", (double)item.Quantity);
-                insItem.Parameters.AddWithValue("$note", item.Note ?? "");
-                insItem.Parameters.AddWithValue("$bno", nextBatch);
-                insItem.Parameters.AddWithValue("$now", now);
+                insItem.Parameters.AddWithValue("@oid", orderId);
+                insItem.Parameters.AddWithValue("@mid", item.MenuItemId.HasValue ? item.MenuItemId.Value : DBNull.Value);
+                insItem.Parameters.AddWithValue("@n", item.Name);
+                insItem.Parameters.AddWithValue("@c", item.Category);
+                insItem.Parameters.AddWithValue("@st", string.IsNullOrWhiteSpace(item.Station) ? "Mutfak" : item.Station);
+                insItem.Parameters.AddWithValue("@up", item.UnitPrice);
+                insItem.Parameters.AddWithValue("@qty", item.Quantity);
+                insItem.Parameters.AddWithValue("@note", item.Note ?? "");
+                insItem.Parameters.AddWithValue("@bno", nextBatch);
+                insItem.Parameters.AddWithValue("@now", now);
                 insItem.ExecuteNonQuery();
             }
         }
@@ -641,20 +668,20 @@ public class Database
     {
         using var conn = OpenConnection();
         using var cmd = conn.CreateCommand();
-        var setParts = new List<string> { "is_self_service = $ss", "updated_at = $now" };
+        var setParts = new List<string> { "is_self_service = @ss", "updated_at = @now" };
         if (!string.IsNullOrWhiteSpace(req.DiscountType))
-            setParts.Add("discount_type = $dt");
+            setParts.Add("discount_type = @dt");
         if (req.DiscountValue.HasValue)
-            setParts.Add("discount_value = $dv");
+            setParts.Add("discount_value = @dv");
 
-        cmd.CommandText = $"UPDATE orders SET {string.Join(", ", setParts)} WHERE id = $id AND status = 'open'";
-        cmd.Parameters.AddWithValue("$id", orderId);
-        cmd.Parameters.AddWithValue("$ss", req.IsSelfService ? 1 : 0);
-        cmd.Parameters.AddWithValue("$now", DateTime.Now.ToString("O"));
+        cmd.CommandText = $"UPDATE orders SET {string.Join(", ", setParts)} WHERE id = @id AND status = 'open'";
+        cmd.Parameters.AddWithValue("@id", orderId);
+        cmd.Parameters.AddWithValue("@ss", req.IsSelfService ? 1 : 0);
+        cmd.Parameters.AddWithValue("@now", DateTime.Now.ToString("O"));
         if (!string.IsNullOrWhiteSpace(req.DiscountType))
-            cmd.Parameters.AddWithValue("$dt", req.DiscountType);
+            cmd.Parameters.AddWithValue("@dt", req.DiscountType);
         if (req.DiscountValue.HasValue)
-            cmd.Parameters.AddWithValue("$dv", (double)req.DiscountValue.Value);
+            cmd.Parameters.AddWithValue("@dv", req.DiscountValue.Value);
 
         cmd.ExecuteNonQuery();
         return GetOrderById(orderId);
@@ -667,9 +694,9 @@ public class Database
 
         using var sel = conn.CreateCommand();
         sel.Transaction = tx;
-        sel.CommandText = "SELECT quantity FROM order_items WHERE id = $iid AND order_id = $oid";
-        sel.Parameters.AddWithValue("$iid", itemId);
-        sel.Parameters.AddWithValue("$oid", orderId);
+        sel.CommandText = "SELECT quantity FROM order_items WHERE id = @iid AND order_id = @oid";
+        sel.Parameters.AddWithValue("@iid", itemId);
+        sel.Parameters.AddWithValue("@oid", orderId);
         var currentObj = sel.ExecuteScalar();
         if (currentObj == null || currentObj == DBNull.Value) return GetOrderById(orderId);
 
@@ -678,43 +705,43 @@ public class Database
         {
             using var del = conn.CreateCommand();
             del.Transaction = tx;
-            del.CommandText = "DELETE FROM order_items WHERE id = $iid AND order_id = $oid";
-            del.Parameters.AddWithValue("$iid", itemId);
-            del.Parameters.AddWithValue("$oid", orderId);
+            del.CommandText = "DELETE FROM order_items WHERE id = @iid AND order_id = @oid";
+            del.Parameters.AddWithValue("@iid", itemId);
+            del.Parameters.AddWithValue("@oid", orderId);
             del.ExecuteNonQuery();
         }
         else
         {
             using var upd = conn.CreateCommand();
             upd.Transaction = tx;
-            upd.CommandText = "UPDATE order_items SET quantity = $q WHERE id = $iid AND order_id = $oid";
-            upd.Parameters.AddWithValue("$q", (double)nextQty);
-            upd.Parameters.AddWithValue("$iid", itemId);
-            upd.Parameters.AddWithValue("$oid", orderId);
+            upd.CommandText = "UPDATE order_items SET quantity = @q WHERE id = @iid AND order_id = @oid";
+            upd.Parameters.AddWithValue("@q", nextQty);
+            upd.Parameters.AddWithValue("@iid", itemId);
+            upd.Parameters.AddWithValue("@oid", orderId);
             upd.ExecuteNonQuery();
         }
 
         using var countCmd = conn.CreateCommand();
         countCmd.Transaction = tx;
-        countCmd.CommandText = "SELECT COUNT(*) FROM order_items WHERE order_id = $oid";
-        countCmd.Parameters.AddWithValue("$oid", orderId);
+        countCmd.CommandText = "SELECT COUNT(*) FROM order_items WHERE order_id = @oid";
+        countCmd.Parameters.AddWithValue("@oid", orderId);
         var remaining = Convert.ToInt32(countCmd.ExecuteScalar());
         if (remaining == 0)
         {
             using var cancelOrder = conn.CreateCommand();
             cancelOrder.Transaction = tx;
-            cancelOrder.CommandText = "UPDATE orders SET status = 'cancelled', closed_at = $now, updated_at = $now WHERE id = $oid";
-            cancelOrder.Parameters.AddWithValue("$oid", orderId);
-            cancelOrder.Parameters.AddWithValue("$now", DateTime.Now.ToString("O"));
+            cancelOrder.CommandText = "UPDATE orders SET status = 'cancelled', closed_at = @now, updated_at = @now WHERE id = @oid";
+            cancelOrder.Parameters.AddWithValue("@oid", orderId);
+            cancelOrder.Parameters.AddWithValue("@now", DateTime.Now.ToString("O"));
             cancelOrder.ExecuteNonQuery();
         }
         else
         {
             using var touch = conn.CreateCommand();
             touch.Transaction = tx;
-            touch.CommandText = "UPDATE orders SET updated_at = $now WHERE id = $oid";
-            touch.Parameters.AddWithValue("$oid", orderId);
-            touch.Parameters.AddWithValue("$now", DateTime.Now.ToString("O"));
+            touch.CommandText = "UPDATE orders SET updated_at = @now WHERE id = @oid";
+            touch.Parameters.AddWithValue("@oid", orderId);
+            touch.Parameters.AddWithValue("@now", DateTime.Now.ToString("O"));
             touch.ExecuteNonQuery();
         }
 
@@ -728,19 +755,19 @@ public class Database
         using var cmd = conn.CreateCommand();
         var stationSql = string.IsNullOrWhiteSpace(stationFilter) || stationFilter == "Tümü"
             ? ""
-            : " AND station = $st";
+            : " AND station = @st";
 
-        cmd.CommandText = $"UPDATE order_items SET kitchen_status = $ks WHERE order_id = $oid AND kitchen_status != 'ready'{stationSql}";
-        cmd.Parameters.AddWithValue("$ks", nextStatus);
-        cmd.Parameters.AddWithValue("$oid", orderId);
+        cmd.CommandText = $"UPDATE order_items SET kitchen_status = @ks WHERE order_id = @oid AND kitchen_status != 'ready'{stationSql}";
+        cmd.Parameters.AddWithValue("@ks", nextStatus);
+        cmd.Parameters.AddWithValue("@oid", orderId);
         if (!string.IsNullOrWhiteSpace(stationFilter) && stationFilter != "Tümü")
-            cmd.Parameters.AddWithValue("$st", stationFilter);
+            cmd.Parameters.AddWithValue("@st", stationFilter);
         cmd.ExecuteNonQuery();
 
         using var touch = conn.CreateCommand();
-        touch.CommandText = "UPDATE orders SET updated_at = $now WHERE id = $oid";
-        touch.Parameters.AddWithValue("$oid", orderId);
-        touch.Parameters.AddWithValue("$now", DateTime.Now.ToString("O"));
+        touch.CommandText = "UPDATE orders SET updated_at = @now WHERE id = @oid";
+        touch.Parameters.AddWithValue("@oid", orderId);
+        touch.Parameters.AddWithValue("@now", DateTime.Now.ToString("O"));
         touch.ExecuteNonQuery();
 
         return GetOrderById(orderId);
@@ -748,7 +775,6 @@ public class Database
 
     public OrderDto? PayOrder(long orderId, PayOrderRequest req)
     {
-        using var conn = OpenConnection();
         if (req.IsSelfService.HasValue || !string.IsNullOrWhiteSpace(req.DiscountType) || req.DiscountValue.HasValue)
         {
             ToggleSelfService(orderId, new SelfServiceToggleRequest
@@ -762,22 +788,23 @@ public class Database
         var order = GetOrderById(orderId);
         if (order == null || order.Status != "open") return order;
 
+        using var conn = OpenConnection();
         var now = DateTime.Now.ToString("O");
         using var cmd = conn.CreateCommand();
         cmd.CommandText = """
             UPDATE orders
             SET status = 'paid',
-                payment_method = $pm,
-                paid_amount = $pa,
+                payment_method = @pm,
+                paid_amount = @pa,
                 waiter_call = 0,
-                closed_at = $now,
-                updated_at = $now
-            WHERE id = $id
+                closed_at = @now,
+                updated_at = @now
+            WHERE id = @id
             """;
-        cmd.Parameters.AddWithValue("$pm", string.IsNullOrWhiteSpace(req.PaymentMethod) ? "Nakit" : req.PaymentMethod);
-        cmd.Parameters.AddWithValue("$pa", (double)order.GrandTotal);
-        cmd.Parameters.AddWithValue("$now", now);
-        cmd.Parameters.AddWithValue("$id", orderId);
+        cmd.Parameters.AddWithValue("@pm", string.IsNullOrWhiteSpace(req.PaymentMethod) ? "Nakit" : req.PaymentMethod);
+        cmd.Parameters.AddWithValue("@pa", order.GrandTotal);
+        cmd.Parameters.AddWithValue("@now", now);
+        cmd.Parameters.AddWithValue("@id", orderId);
         cmd.ExecuteNonQuery();
 
         return GetOrderById(orderId);
@@ -788,16 +815,15 @@ public class Database
         using var conn = OpenConnection();
         var now = DateTime.Now.ToString("O");
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = "UPDATE orders SET status = 'cancelled', waiter_call = 0, closed_at = $now, updated_at = $now WHERE id = $id";
-        cmd.Parameters.AddWithValue("$now", now);
-        cmd.Parameters.AddWithValue("$id", orderId);
+        cmd.CommandText = "UPDATE orders SET status = 'cancelled', waiter_call = 0, closed_at = @now, updated_at = @now WHERE id = @id";
+        cmd.Parameters.AddWithValue("@now", now);
+        cmd.Parameters.AddWithValue("@id", orderId);
         cmd.ExecuteNonQuery();
         return GetOrderById(orderId);
     }
 
     public OrderDto? CallWaiter(string tableName, bool active)
     {
-        using var conn = OpenConnection();
         var order = GetOpenOrderByTable(tableName);
         if (order == null)
         {
@@ -805,11 +831,12 @@ public class Database
             order = SendOrder(new SendOrderRequest { TableName = tableName });
         }
 
+        using var conn = OpenConnection();
         using var cmd = conn.CreateCommand();
-        cmd.CommandText = "UPDATE orders SET waiter_call = $wc, updated_at = $now WHERE id = $id";
-        cmd.Parameters.AddWithValue("$wc", active ? 1 : 0);
-        cmd.Parameters.AddWithValue("$now", DateTime.Now.ToString("O"));
-        cmd.Parameters.AddWithValue("$id", order.Id);
+        cmd.CommandText = "UPDATE orders SET waiter_call = @wc, updated_at = @now WHERE id = @id";
+        cmd.Parameters.AddWithValue("@wc", active ? 1 : 0);
+        cmd.Parameters.AddWithValue("@now", DateTime.Now.ToString("O"));
+        cmd.Parameters.AddWithValue("@id", order.Id);
         cmd.ExecuteNonQuery();
 
         return GetOrderById(order.Id);
@@ -819,7 +846,7 @@ public class Database
     {
         using var conn = OpenConnection();
         var todayPrefix = DateTime.Now.ToString("yyyy-MM-dd");
-        var paidToday = GetOrdersInternal(conn, "status = 'paid' AND closed_at LIKE $d", new Dictionary<string, object> { ["$d"] = $"{todayPrefix}%" })
+        var paidToday = GetOrdersInternal(conn, "status = 'paid' AND closed_at LIKE @d", new Dictionary<string, object> { ["@d"] = $"{todayPrefix}%" })
             .OrderByDescending(o => o.ClosedAt)
             .ToList();
 
@@ -838,7 +865,7 @@ public class Database
         };
     }
 
-    private List<OrderDto> GetOrdersInternal(SqliteConnection conn, string whereSql, Dictionary<string, object>? parameters = null)
+    private List<OrderDto> GetOrdersInternal(MySqlConnection conn, string whereSql, Dictionary<string, object>? parameters = null)
     {
         var orders = new List<OrderDto>();
         using var cmd = conn.CreateCommand();
@@ -857,29 +884,31 @@ public class Database
                 cmd.Parameters.AddWithValue(p.Key, p.Value);
         }
 
-        using var reader = cmd.ExecuteReader();
-        while (reader.Read())
+        using (var reader = cmd.ExecuteReader())
         {
-            orders.Add(new OrderDto
+            while (reader.Read())
             {
-                Id = reader.GetInt64(0),
-                TableName = reader.GetString(1),
-                IsQuickSale = reader.GetInt32(2) == 1,
-                IsSelfService = reader.GetInt32(3) == 1,
-                DiscountType = reader.GetString(4),
-                DiscountValue = Convert.ToDecimal(reader.GetDouble(5)),
-                TaxType = reader.GetString(6),
-                TaxRate = Convert.ToDecimal(reader.GetDouble(7)),
-                TaxIncluded = reader.GetInt32(8) == 1,
-                Status = reader.GetString(9),
-                PaymentMethod = reader.GetString(10),
-                PaidAmount = Convert.ToDecimal(reader.GetDouble(11)),
-                Note = reader.GetString(12),
-                WaiterCall = reader.GetInt32(13) == 1,
-                CreatedAt = reader.GetString(14),
-                UpdatedAt = reader.GetString(15),
-                ClosedAt = reader.IsDBNull(16) ? null : reader.GetString(16)
-            });
+                orders.Add(new OrderDto
+                {
+                    Id = reader.GetInt64(0),
+                    TableName = reader.GetString(1),
+                    IsQuickSale = ReadBool(reader, 2),
+                    IsSelfService = ReadBool(reader, 3),
+                    DiscountType = reader.GetString(4),
+                    DiscountValue = reader.GetDecimal(5),
+                    TaxType = reader.GetString(6),
+                    TaxRate = reader.GetDecimal(7),
+                    TaxIncluded = ReadBool(reader, 8),
+                    Status = reader.GetString(9),
+                    PaymentMethod = reader.GetString(10),
+                    PaidAmount = reader.GetDecimal(11),
+                    Note = reader.GetString(12),
+                    WaiterCall = ReadBool(reader, 13),
+                    CreatedAt = reader.GetString(14),
+                    UpdatedAt = reader.GetString(15),
+                    ClosedAt = reader.IsDBNull(16) ? null : reader.GetString(16)
+                });
+            }
         }
 
         if (orders.Count == 0) return orders;
@@ -893,31 +922,33 @@ public class Database
             WHERE order_id IN ({orderIds})
             ORDER BY batch_no DESC, id ASC
             """;
-        using var itemReader = itemCmd.ExecuteReader();
-        while (itemReader.Read())
+        using (var itemReader = itemCmd.ExecuteReader())
         {
-            var item = new OrderItemDto
+            while (itemReader.Read())
             {
-                Id = itemReader.GetInt64(0),
-                OrderId = itemReader.GetInt64(1),
-                MenuItemId = itemReader.IsDBNull(2) ? null : itemReader.GetInt64(2),
-                Name = itemReader.GetString(3),
-                Category = itemReader.GetString(4),
-                Station = itemReader.GetString(5),
-                UnitPrice = Convert.ToDecimal(itemReader.GetDouble(6)),
-                Quantity = Convert.ToDecimal(itemReader.GetDouble(7)),
-                Note = itemReader.GetString(8),
-                BatchNo = itemReader.GetInt32(9),
-                KitchenStatus = itemReader.GetString(10),
-                CreatedAt = itemReader.GetString(11)
-            };
+                var item = new OrderItemDto
+                {
+                    Id = itemReader.GetInt64(0),
+                    OrderId = itemReader.GetInt64(1),
+                    MenuItemId = itemReader.IsDBNull(2) ? null : itemReader.GetInt64(2),
+                    Name = itemReader.GetString(3),
+                    Category = itemReader.GetString(4),
+                    Station = itemReader.GetString(5),
+                    UnitPrice = itemReader.GetDecimal(6),
+                    Quantity = itemReader.GetDecimal(7),
+                    Note = itemReader.GetString(8),
+                    BatchNo = itemReader.GetInt32(9),
+                    KitchenStatus = itemReader.GetString(10),
+                    CreatedAt = itemReader.GetString(11)
+                };
 
-            if (!itemsByOrder.TryGetValue(item.OrderId, out var list))
-            {
-                list = new List<OrderItemDto>();
-                itemsByOrder[item.OrderId] = list;
+                if (!itemsByOrder.TryGetValue(item.OrderId, out var list))
+                {
+                    list = new List<OrderItemDto>();
+                    itemsByOrder[item.OrderId] = list;
+                }
+                list.Add(item);
             }
-            list.Add(item);
         }
 
         foreach (var order in orders)
@@ -990,6 +1021,11 @@ public class Database
             order.KitchenOverallStatus = "preparing";
         else
             order.KitchenOverallStatus = "pending";
+    }
+
+    private static bool ReadBool(MySqlDataReader reader, int ordinal)
+    {
+        return Convert.ToInt32(reader.GetValue(ordinal)) != 0;
     }
 
     private static decimal ParseDecimal(string text, decimal fallback)

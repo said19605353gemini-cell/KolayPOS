@@ -22,7 +22,8 @@ const state = {
     editingNoteIndex: null,
     editingMenuItemId: 0,
     networkInfo: null,
-    pinUnlocked: false
+    pinUnlocked: false,
+    adminPin: ''
 };
 
 // ---------------- BAŞLATMA ----------------
@@ -52,8 +53,9 @@ document.addEventListener('DOMContentLoaded', async () => {
 });
 
 async function api(url, options = {}) {
+    const extraHeaders = state.adminPin ? { 'X-Admin-Pin': state.adminPin } : {};
     const res = await fetch(url, {
-        headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+        headers: { 'Content-Type': 'application/json', ...extraHeaders, ...(options.headers || {}) },
         ...options
     });
     if (!res.ok) {
@@ -182,6 +184,7 @@ function switchView(viewName) {
                 return;
             }
             state.pinUnlocked = true;
+            state.adminPin = entered;
         }
     }
 
@@ -1002,7 +1005,7 @@ function updateSoundButton() {
 
 // ---------------- 4. AYARLAR & ÖZET ----------------
 async function loadSettingsTabDetails() {
-    await Promise.all([loadSummary(), loadNetworkInfo(), loadFullMenuForManage()]);
+    await Promise.all([loadSummary(), loadNetworkInfo(), loadFullMenuForManage(), loadServerPanel()]);
     populateSettingsInputs();
     renderTablesManageChips();
 }
@@ -1128,8 +1131,197 @@ async function saveSettings() {
     };
 
     await api('/api/settings', { method: 'POST', body: JSON.stringify(payload) });
+    state.adminPin = payload.admin_pin;
+    state.pinUnlocked = true;
     toast('✅ Ayarlar kaydedildi!', 'success');
     await refreshAll(true);
+}
+
+// ---------------- SUNUCU & MARIADB PANELİ ----------------
+let _srvHasPassword = false;
+
+async function loadServerPanel() {
+    try {
+        const s = await api('/api/server/status');
+        _srvHasPassword = !!s.hasDbPassword;
+
+        const badge = document.getElementById('srv-status-badge');
+        if (badge) {
+            badge.className = s.state === 'Running' ? 'live-pill online' : 'live-pill offline';
+            badge.textContent = s.state === 'Running' ? '● Çalışıyor' : `● ${s.state}`;
+        }
+
+        const pills = document.getElementById('srv-summary-pills');
+        if (pills) {
+            const dbAddr = s.allowRemoteDb ? `${s.primaryUrl.replace('http://', '').split(':')[0]}:${s.dbPort}` : `127.0.0.1:${s.dbPort}`;
+            pills.innerHTML = `
+                <span class="stats-pill">🌐 Web: :${s.httpPort}</span>
+                <span class="stats-pill">🗄️ MariaDB: ${escapeHtml(dbAddr)}</span>
+                <span class="stats-pill">🛡️ ${escapeHtml(s.storageEngine || 'InnoDB')} • Flush=${s.flushLogAtTrxCommit ?? 1}</span>
+                <span class="stats-pill">🧠 RAM: ${escapeHtml(s.bufferPoolSize || '128M')}</span>
+                <span class="stats-pill">🔐 Şifre: ${s.hasDbPassword ? 'Ayarlı' : 'Şifresiz'}</span>
+                <span class="stats-pill">💾 Yedekler: ${s.backupsCount}</span>
+            `;
+        }
+
+        document.getElementById('srv-http-port').value = s.httpPort;
+        document.getElementById('srv-db-port').value = s.dbPort;
+        document.getElementById('srv-db-user').value = s.dbUser || 'root';
+        document.getElementById('srv-buffer-pool').value = s.bufferPoolSize || '128M';
+        document.getElementById('srv-db-password').value = '';
+        document.getElementById('srv-clear-pw').checked = false;
+        document.getElementById('srv-allow-remote').checked = !!s.allowRemoteDb;
+        document.getElementById('srv-open-browser').checked = !!s.openBrowserOnStart;
+
+        const pwState = document.getElementById('srv-pw-state');
+        if (pwState) pwState.textContent = s.hasDbPassword ? '(Şu an şifreli)' : '(Şu an şifresiz)';
+
+        const logBox = document.getElementById('srv-logs-box');
+        if (logBox) {
+            logBox.textContent = (s.logs || []).join('\n') || 'Henüz kayıt yok.';
+            logBox.scrollTop = logBox.scrollHeight;
+        }
+
+        updateServerSecurityHint();
+    } catch (err) {
+        const logBox = document.getElementById('srv-logs-box');
+        if (logBox) logBox.textContent = 'Sunucu bilgisi alınamadı: ' + err.message;
+    }
+}
+
+function onServerClearPwChange() {
+    const clear = document.getElementById('srv-clear-pw').checked;
+    const inp = document.getElementById('srv-db-password');
+    if (clear) {
+        inp.value = '';
+        inp.disabled = true;
+    } else {
+        inp.disabled = false;
+    }
+    updateServerSecurityHint();
+}
+
+function updateServerSecurityHint() {
+    const allowRemote = document.getElementById('srv-allow-remote')?.checked;
+    const clear = document.getElementById('srv-clear-pw')?.checked;
+    const typed = document.getElementById('srv-db-password')?.value || '';
+    const willBePasswordless = clear || (!typed && !_srvHasPassword);
+    document.getElementById('srv-sec-warn')?.classList.toggle('hidden', !(allowRemote && willBePasswordless));
+}
+
+async function saveServerConfig() {
+    const httpPort = parseInt(document.getElementById('srv-http-port').value, 10);
+    const dbPort = parseInt(document.getElementById('srv-db-port').value, 10);
+    const dbPassword = document.getElementById('srv-db-password').value;
+    const clearDbPassword = document.getElementById('srv-clear-pw').checked;
+    const allowRemoteDb = document.getElementById('srv-allow-remote').checked;
+    const bufferPoolSize = document.getElementById('srv-buffer-pool').value || '128M';
+    const openBrowserOnStart = document.getElementById('srv-open-browser').checked;
+
+    if (!httpPort || httpPort < 80 || httpPort > 65535) {
+        toast('Web portu 80-65535 arasında olmalıdır.', 'warn');
+        return;
+    }
+    if (!dbPort || dbPort < 1024 || dbPort > 65535) {
+        toast('MariaDB portu 1024-65535 arasında olmalıdır.', 'warn');
+        return;
+    }
+    if (httpPort === dbPort) {
+        toast('Web portu ve MariaDB portu aynı olamaz.', 'warn');
+        return;
+    }
+
+    const btn = document.getElementById('btn-save-server');
+    btn.disabled = true;
+    try {
+        const currentPort = parseInt(window.location.port || '80', 10);
+        const res = await api('/api/server/config', {
+            method: 'POST',
+            body: JSON.stringify({
+                httpPort,
+                dbPort,
+                dbPassword,
+                clearDbPassword,
+                allowRemoteDb,
+                bufferPoolSize,
+                openBrowserOnStart
+            })
+        });
+
+        if (res.restarting) {
+            toast('⏳ Ayarlar kaydedildi, sunucu yeniden başlatılıyor...', 'success');
+            await waitForServerAndReconnect(httpPort, currentPort);
+        } else {
+            toast('✅ Sunucu ayarları kaydedildi!', 'success');
+            await loadServerPanel();
+        }
+    } catch (err) {
+        toast(err.message, 'warn');
+    } finally {
+        btn.disabled = false;
+    }
+}
+
+async function restartServerNow() {
+    if (!window.confirm('KolayPOS web sunucusu ve MariaDB yeniden başlatılsın mı?')) return;
+    try {
+        const currentPort = parseInt(window.location.port || '80', 10);
+        await api('/api/server/restart', { method: 'POST', body: '{}' });
+        toast('⏳ Sunucu yeniden başlatılıyor...', 'success');
+        await waitForServerAndReconnect(currentPort, currentPort);
+    } catch (err) {
+        toast(err.message, 'warn');
+    }
+}
+
+async function waitForServerAndReconnect(targetPort, currentPort) {
+    if (targetPort !== currentPort) {
+        const nextOrigin = `${window.location.protocol}//${window.location.hostname}:${targetPort}`;
+        setTimeout(() => {
+            window.location.href = `${nextOrigin}/`;
+        }, 2500);
+        return;
+    }
+
+    for (let i = 0; i < 20; i++) {
+        await new Promise(r => setTimeout(r, 750));
+        try {
+            await fetch('/api/network-info');
+            await refreshAll(false);
+            await loadServerPanel();
+            toast('✅ Sunucu yeniden başlatıldı!', 'success');
+            return;
+        } catch { }
+    }
+    toast('Sunucu yeniden başlatılıyor, sayfayı yenileyebilirsiniz.', 'warn');
+}
+
+async function downloadServerBackup() {
+    try {
+        const headers = state.adminPin ? { 'X-Admin-Pin': state.adminPin } : {};
+        const res = await fetch('/api/server/backup', { headers });
+        if (!res.ok) {
+            let msg = 'Yedek alınamadı';
+            try { const j = await res.json(); if (j.error) msg = j.error; } catch { }
+            throw new Error(msg);
+        }
+        const blob = await res.blob();
+        const cd = res.headers.get('content-disposition') || '';
+        const match = cd.match(/filename="?([^";]+)"?/i);
+        const fileName = match ? match[1] : `kolaypos_yedek_${Date.now()}.sql`;
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = fileName;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        toast(`💾 SQL yedeği indirildi: ${fileName}`, 'success');
+        await loadServerPanel();
+    } catch (err) {
+        toast(err.message, 'warn');
+    }
 }
 
 function renderTablesManageChips() {

@@ -343,6 +343,80 @@
                         <div id="settings-menu-list" class="manage-menu-list"></div>
                     </div>
                 </div>
+
+                <!-- SUNUCU & MARIADB PANELİ -->
+                <div class="card card-full-span">
+                    <div class="card-head">
+                        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                            <h3>🖥️ Sunucu &amp; MariaDB Paneli</h3>
+                            <span id="srv-status-badge" class="live-pill online">● Çalışıyor</span>
+                        </div>
+                        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                            <button class="btn btn-soft btn-sm" onclick="downloadServerBackup()">💾 SQL Yedeği İndir</button>
+                            <button class="btn btn-soft btn-sm" onclick="loadServerPanel()">🔄 Yenile</button>
+                        </div>
+                    </div>
+
+                    <div id="srv-summary-pills" class="srv-meta-strip"></div>
+
+                    <div class="form-grid" style="margin-top:10px;">
+                        <div class="form-field">
+                            <label>Web / POS Portu (HTTP)</label>
+                            <input id="srv-http-port" type="number" min="80" max="65535" value="5080">
+                        </div>
+                        <div class="form-field">
+                            <label>MariaDB Portu</label>
+                            <input id="srv-db-port" type="number" min="1024" max="65535" value="3307">
+                        </div>
+                        <div class="form-field">
+                            <label>MariaDB Kullanıcısı</label>
+                            <input id="srv-db-user" type="text" value="root" readonly>
+                        </div>
+                        <div class="form-field">
+                            <label>Yeni MariaDB Şifresi <span id="srv-pw-state" class="muted-sm"></span></label>
+                            <input id="srv-db-password" type="password" placeholder="Değiştirmek için yazın (boş = mevcut kalsın)" oninput="updateServerSecurityHint()">
+                        </div>
+                        <div class="form-field full">
+                            <label>InnoDB RAM Limiti (innodb_buffer_pool_size) — Eski kasalar için 128M önerilir</label>
+                            <select id="srv-buffer-pool">
+                                <option value="128M">128M (Düşük RAM / Eski Kasa)</option>
+                                <option value="256M">256M (Orta Ölçekli)</option>
+                                <option value="512M">512M (Yüksek Performans)</option>
+                            </select>
+                        </div>
+                        <div class="form-field full srv-check-row">
+                            <label class="inline-check">
+                                <input type="checkbox" id="srv-clear-pw" onchange="onServerClearPwChange()">
+                                <span>MariaDB şifresini kaldır (şifresiz erişim)</span>
+                            </label>
+                            <label class="inline-check">
+                                <input type="checkbox" id="srv-allow-remote" onchange="updateServerSecurityHint()">
+                                <span>Ağdaki diğer bilgisayarlardan MariaDB erişimine izin ver (0.0.0.0)</span>
+                            </label>
+                            <label class="inline-check">
+                                <input type="checkbox" id="srv-open-browser">
+                                <span>Sunucu başlayınca tarayıcıyı otomatik aç</span>
+                            </label>
+                        </div>
+                    </div>
+
+                    <div id="srv-sec-warn" class="srv-warn hidden">
+                        ⚠️ Uyarı: Dış ağ (0.0.0.0) erişimi açıkken MariaDB şifresi belirlemeniz önerilir!
+                    </div>
+
+                    <div class="srv-actions-row">
+                        <button id="btn-save-server" class="btn btn-success" onclick="saveServerConfig()">💾 Kaydet &amp; Yeniden Başlat</button>
+                        <button class="btn btn-amber" onclick="restartServerNow()">🔄 Sunucuyu Yeniden Başlat</button>
+                    </div>
+
+                    <div class="sub-card" style="margin-top:12px;">
+                        <div class="card-head" style="margin-bottom:6px;">
+                            <span class="field-label" style="margin:0;">📋 Canlı Sunucu &amp; MariaDB Günlüğü</span>
+                            <button class="btn btn-soft btn-sm" onclick="loadServerPanel()">Yenile</button>
+                        </div>
+                        <pre id="srv-logs-box" class="srv-logs-box">Yükleniyor...</pre>
+                    </div>
+                </div>
             </div>
         </section>
     </main>
