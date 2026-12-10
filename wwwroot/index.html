@@ -344,6 +344,60 @@
                     </div>
                 </div>
 
+                <!-- YAZICI & OTOMATİK FİŞ AYARLARI -->
+                <div class="card card-full-span">
+                    <div class="card-head">
+                        <h3>🖨️ Yazıcı &amp; Otomatik Fiş Ayarları</h3>
+                        <button class="btn btn-soft btn-sm" onclick="testPrinter()">🖨️ Test Fişi Yazdır</button>
+                    </div>
+                    <div class="form-grid">
+                        <div class="form-field">
+                            <label>Otomatik Yazdırma Yöntemi</label>
+                            <select id="set-print-mode">
+                                <option value="windows">Doğrudan Windows Yazıcısı (Sessiz / Sunucu)</option>
+                                <option value="browser">Tarayıcı Yazdırma Penceresi (window.print)</option>
+                                <option value="both">İkisi Birden (Sunucu + Tarayıcı)</option>
+                                <option value="none">Otomatik Kapalı (Sadece Manuel)</option>
+                            </select>
+                        </div>
+                        <div class="form-field">
+                            <label>Fiş Kağıt Genişliği</label>
+                            <select id="set-paper-width">
+                                <option value="80mm">80mm Termal / Standart</option>
+                                <option value="58mm">58mm Mini Termal</option>
+                            </select>
+                        </div>
+                        <div class="form-field">
+                            <label>Kasa / Müşteri Fişi Yazıcısı</label>
+                            <select id="set-printer-name">
+                                <option value="">(Varsayılan Windows Yazıcısı)</option>
+                            </select>
+                        </div>
+                        <div class="form-field">
+                            <label>Mutfak Yazıcısı (Opsiyonel)</label>
+                            <select id="set-kitchen-printer">
+                                <option value="">(Kasa Yazıcısı ile Aynı)</option>
+                            </select>
+                        </div>
+                        <div class="form-field full srv-check-row">
+                            <label class="inline-check">
+                                <input type="checkbox" id="set-print-on-pay" checked>
+                                <span>Ödeme alındığında müşteri fişini otomatik yazdır</span>
+                            </label>
+                            <label class="inline-check">
+                                <input type="checkbox" id="set-print-on-send" checked>
+                                <span>Sipariş mutfağa gönderildiğinde mutfak fişini otomatik yazdır</span>
+                            </label>
+                        </div>
+                    </div>
+                    <p class="muted-sm" style="margin:8px 0 0;">
+                        💡 Fiziksel termal yazıcılar penceresiz doğrudan yazdırır. Windows yazıcısı olarak <em>Microsoft Print to PDF</em> seçiliyse fişler diyalog çıkmadan otomatik <code>Veri\Fisler\</code> klasörüne kaydedilir.
+                    </p>
+                    <div class="srv-actions-row">
+                        <button class="btn btn-success" onclick="savePrinterSettings()">💾 Yazıcı Ayarlarını Kaydet</button>
+                    </div>
+                </div>
+
                 <!-- SUNUCU & MARIADB PANELİ -->
                 <div class="card card-full-span">
                     <div class="card-head">

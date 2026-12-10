@@ -1010,6 +1010,10 @@ button, input, select {
         line-height: 1.4;
         color: #000;
     }
+    .print-receipt.paper-58 {
+        max-width: 56mm;
+        font-size: 11px;
+    }
     .pr-center { text-align: center; }
     .pr-line { border-top: 1px dashed #000; margin: 6px 0; }
     .pr-row { display: flex; justify-content: space-between; gap: 6px; }

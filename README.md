@@ -48,7 +48,7 @@ Küçük ve orta ölçekli restoran, kafe, büfe ve pastaneler için karmaşık 
 - Ürünlere tek dokunuşla ekleme, adet artırıp azaltma ve hazır hızlı notlarla (`Acısız`, `Soğansız`, `Az Pişmiş` vb.) ürün notu ekleme.
 - **Self Servis İndirimi:** Sipariş ve ödeme ekranında tek tıkla açılıp kapanabilen, **Yüzde (`%`)** veya **Sabit Tutar (`TL`)** bazlı indirim.
 - **Esnek Vergi Seçenekleri:** Ayarlardan yüzde (`%`) veya sabit tutar (`TL`), fiyatlara dahil veya hariç seçenekleri.
-- **Yazdırılabilir Fiş / Adisyon (`🖨️ Fiş`):** `58mm/80mm` termal yazıcılar ve standart yazıcılar ile uyumlu sade fiş çıktısı.
+- **Otomatik & Manuel Fiş Yazdırma (`58mm`/`80mm`):** Sipariş mutfağa gönderildiğinde yalnızca yeni eklenen kalemler için **Mutfak Fişi**, ödeme alındığında ise **Müşteri Satış Fişi** otomatik yazdırılır. Doğrudan Windows yazıcısına diyalogsuz sessiz baskı (`ReceiptPrinter`), ayrı Kasa/Mutfak yazıcısı seçimi ve tarayıcı yazdırma (`window.print`) seçenekleri sunulur (`Microsoft Print to PDF` seçiliyse `Veri\Fisler\` klasörüne otomatik PDF kaydeder).
 
 ### 👨‍🍳 Gerçek Zamanlı Mutfak Ekranı
 - Bilgisayar, telefon ve tabletler **Server-Sent Events (SSE)** üzerinden anlık senkronize olur; sipariş gönderildiği anda sayfa yenilemeden mutfağa düşer.
@@ -96,7 +96,8 @@ KolayPOS/
 │   └── setup-mariadb.ps1        # Resmi MariaDB 11.8 Portable indirici (SHA-256 doğrulamalı)
 ├── MariaDB/                     # Taşınabilir MariaDB 11.8 (Windows x64) ikili dosyaları (gitignore)
 ├── Server/
-│   └── PosServerHost.cs         # HTTP + MariaDB yaşam döngüsü, API uçları ve sunucu ayarları
+│   ├── PosServerHost.cs         # HTTP + MariaDB yaşam döngüsü, API uçları ve sunucu ayarları
+│   └── ReceiptPrinter.cs        # 58mm/80mm sessiz Windows termal & PDF fiş yazıcı motoru
 ├── UI/
 │   └── ServerPanelForm.cs       # Windows masaüstü sunucu kontrol paneli ve sistem tepsisi
 ├── Data/

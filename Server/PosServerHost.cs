@@ -64,6 +64,8 @@ public sealed class PosServerHost : IAsyncDisposable
     private readonly string _mariaBaseDir;
     private readonly string _mariaDataDir;
     private readonly string _backupsDir;
+    private readonly string _receiptsDir;
+    private readonly ReceiptPrinter _receiptPrinter;
     private readonly ServerConfigStore _configStore;
     private readonly SemaphoreSlim _lifecycleLock = new(1, 1);
     private readonly object _logLock = new();
@@ -105,6 +107,8 @@ public sealed class PosServerHost : IAsyncDisposable
 
         _mariaDataDir = Path.Combine(_dataDir, "mariadb");
         _backupsDir = Path.Combine(_dataDir, "Yedekler");
+        _receiptsDir = Path.Combine(_dataDir, "Fisler");
+        _receiptPrinter = new ReceiptPrinter(_receiptsDir, AddLog);
 
         _configStore = new ServerConfigStore(_dataDir);
         Config = _configStore.Load();
@@ -633,6 +637,14 @@ public sealed class PosServerHost : IAsyncDisposable
                 return Results.BadRequest(new { error = "Siparişe en az 1 ürün ekleyin." });
 
             var order = database.SendOrder(req);
+            var settings = database.GetSettings();
+            if (order.Items.Count > 0 && IsWindowsAutoPrintMode(settings) && settings.GetValueOrDefault("auto_print_on_send", "1") == "1")
+            {
+                var sentBatch = order.Items.Max(i => i.BatchNo);
+                var printRes = _receiptPrinter.PrintKitchenTicket(order, sentBatch, settings);
+                order.PrintStatus = printRes.Message;
+            }
+
             await bus.PublishAsync("order_sent", new { orderId = order.Id, tableName = order.TableName });
             return Results.Ok(order);
         });
@@ -665,8 +677,36 @@ public sealed class PosServerHost : IAsyncDisposable
         {
             var updated = database.PayOrder(id, req);
             if (updated == null) return Results.NotFound();
+
+            var settings = database.GetSettings();
+            if (IsWindowsAutoPrintMode(settings) && settings.GetValueOrDefault("auto_print_on_pay", "1") == "1")
+            {
+                var printRes = _receiptPrinter.PrintCustomerReceipt(updated, settings);
+                updated.PrintStatus = printRes.Message;
+            }
+
             await bus.PublishAsync("order_paid", new { orderId = id, tableName = updated.TableName });
             return Results.Ok(updated);
+        });
+
+        app.MapPost("/api/orders/{id:long}/print", (long id, string? type, Database database) =>
+        {
+            var order = database.GetOrderById(id);
+            if (order == null) return Results.NotFound();
+
+            var settings = database.GetSettings();
+            PrintExecutionResult res;
+            if (string.Equals(type, "kitchen", StringComparison.OrdinalIgnoreCase) && order.Items.Count > 0)
+            {
+                var latestBatch = order.Items.Max(i => i.BatchNo);
+                res = _receiptPrinter.PrintKitchenTicket(order, latestBatch, settings);
+            }
+            else
+            {
+                res = _receiptPrinter.PrintCustomerReceipt(order, settings);
+            }
+
+            return Results.Ok(new { ok = res.Printed, message = res.Message, outputFilePath = res.OutputFilePath });
         });
 
         app.MapPost("/api/orders/{id:long}/cancel", async (long id, Database database, LiveBroadcaster bus) =>
@@ -709,6 +749,29 @@ public sealed class PosServerHost : IAsyncDisposable
         });
 
         app.MapGet("/api/summary", (Database database) => Results.Ok(database.GetDailySummary()));
+
+        // ---------------- YAZICI & OTOMATİK FİŞ ----------------
+        app.MapGet("/api/printers", () =>
+        {
+            var (defPrinter, printers) = ReceiptPrinter.GetInstalledPrinters();
+            return Results.Ok(new { defaultPrinter = defPrinter, printers });
+        });
+
+        app.MapPost("/api/printers/test", (HttpContext ctx, TestPrintRequest? req, Database database) =>
+        {
+            if (!IsAdminAuthorized(ctx, database))
+                return Results.Json(new { error = "Yönetici PIN kodu gerekli." }, statusCode: 401);
+
+            var settings = new Dictionary<string, string>(database.GetSettings());
+            if (req != null)
+            {
+                if (req.PrinterName != null) settings["printer_name"] = req.PrinterName;
+                if (!string.IsNullOrWhiteSpace(req.PaperWidth)) settings["printer_paper_width"] = req.PaperWidth;
+            }
+
+            var res = _receiptPrinter.PrintTestReceipt(settings);
+            return Results.Ok(new { ok = res.Printed, message = res.Message, outputFilePath = res.OutputFilePath });
+        });
 
         // ---------------- SERVER PANEL API ----------------
         app.MapGet("/api/server/status", (HttpContext ctx, Database database) =>
@@ -765,6 +828,12 @@ public sealed class PosServerHost : IAsyncDisposable
         });
 
         return app;
+    }
+
+    private static bool IsWindowsAutoPrintMode(Dictionary<string, string> settings)
+    {
+        var mode = settings.GetValueOrDefault("auto_print_mode", "windows").Trim().ToLowerInvariant();
+        return mode is "windows" or "both";
     }
 
     private static bool IsAdminAuthorized(HttpContext ctx, Database database)
@@ -832,6 +901,7 @@ public record KitchenStatusRequest(string Status, string? Station);
 public record WaiterCallRequest(bool Active);
 public record MoveTableRequest(string TargetTable);
 public record AvailabilityRequest(bool Available);
+public record TestPrintRequest(string? PrinterName, string? PaperWidth);
 
 public class LiveBroadcaster
 {

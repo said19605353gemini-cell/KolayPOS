@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json.Serialization;
 using MySqlConnector;
 
 namespace KolayPOS.Data;
@@ -71,6 +72,8 @@ public class OrderDto
     public decimal TotalQuantity { get; set; }
     public int ElapsedMinutes { get; set; }
     public string KitchenOverallStatus { get; set; } = "pending";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PrintStatus { get; set; }
     public List<OrderItemDto> Items { get; set; } = new();
 }
 
@@ -244,7 +247,13 @@ public class Database
             ["tax_included"] = "1",
             ["self_service_discount_type"] = "percent",
             ["self_service_discount_value"] = "10",
-            ["admin_pin"] = ""
+            ["admin_pin"] = "",
+            ["auto_print_mode"] = "windows",
+            ["auto_print_on_pay"] = "1",
+            ["auto_print_on_send"] = "1",
+            ["printer_name"] = "",
+            ["kitchen_printer_name"] = "",
+            ["printer_paper_width"] = "80mm"
         };
 
         foreach (var kv in defaultSettings)

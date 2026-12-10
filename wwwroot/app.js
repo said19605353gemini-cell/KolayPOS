@@ -23,7 +23,8 @@ const state = {
     editingMenuItemId: 0,
     networkInfo: null,
     pinUnlocked: false,
-    adminPin: ''
+    adminPin: '',
+    printersInfo: { defaultPrinter: '', printers: [] }
 };
 
 // ---------------- BAŞLATMA ----------------
@@ -729,6 +730,7 @@ async function sendOrder() {
     if (state.draftItems.length === 0) return;
 
     const existing = getActiveOrder();
+    const sentItemsSnapshot = state.draftItems.map(i => ({ ...i }));
     try {
         const order = await api('/api/orders/send', {
             method: 'POST',
@@ -746,14 +748,21 @@ async function sendOrder() {
         state.draftItems = [];
         toggleMobileCart(false);
 
+        const printNote = order.printStatus ? ` • 🖨️ ${order.printStatus}` : '';
         if (state.isQuickSale && !state.isCustomerMode) {
             state.quickSaleOrderId = order.id;
-            toast(`✅ Sipariş mutfağa iletildi (${order.tableName})`, 'success');
+            toast(`✅ Sipariş mutfağa iletildi (${order.tableName})${printNote}`, 'success');
             await refreshAll(false);
+            if (isBrowserAutoPrintEnabled() && (state.settings.auto_print_on_send ?? '1') === '1') {
+                printKitchenTicketHtml(order, sentItemsSnapshot);
+            }
             openPayModalForOrder(order);
         } else {
-            toast(`✅ Sipariş mutfağa iletildi!`, 'success');
+            toast(`✅ Sipariş mutfağa iletildi!${printNote}`, 'success');
             await refreshAll(false);
+            if (!state.isCustomerMode && isBrowserAutoPrintEnabled() && (state.settings.auto_print_on_send ?? '1') === '1') {
+                printKitchenTicketHtml(order, sentItemsSnapshot);
+            }
         }
     } catch (err) {
         toast(err.message, 'warn');
@@ -788,7 +797,7 @@ function closePayModal() {
 async function completePayment(method) {
     if (!_payingOrderId) return;
     try {
-        await api(`/api/orders/${_payingOrderId}/pay`, {
+        const paidOrder = await api(`/api/orders/${_payingOrderId}/pay`, {
             method: 'POST',
             body: JSON.stringify({
                 paymentMethod: method,
@@ -799,10 +808,14 @@ async function completePayment(method) {
         });
         closePayModal();
         toggleMobileCart(false);
-        toast(`💰 ${method} ile hesap kapatıldı!`, 'success');
+        const printNote = paidOrder.printStatus ? ` • 🖨️ ${paidOrder.printStatus}` : '';
+        toast(`💰 ${method} ile hesap kapatıldı!${printNote}`, 'success');
         state.draftItems = [];
         state.quickSaleOrderId = null;
         await refreshAll(false);
+        if (!state.isCustomerMode && isBrowserAutoPrintEnabled() && (state.settings.auto_print_on_pay ?? '1') === '1') {
+            printCustomerReceiptHtml(paidOrder);
+        }
         if (!state.isCustomerMode && !state.isQuickSale) {
             switchView('tables');
         }
@@ -865,12 +878,88 @@ async function moveOrderTo(targetTable) {
     }
 }
 
-function printReceipt() {
+function isBrowserAutoPrintEnabled() {
+    const mode = (state.settings.auto_print_mode || 'windows').toLowerCase();
+    return mode === 'browser' || mode === 'both';
+}
+
+function isWindowsAutoPrintEnabled() {
+    const mode = (state.settings.auto_print_mode || 'windows').toLowerCase();
+    return mode === 'windows' || mode === 'both';
+}
+
+function renderReceiptHtmlAndPrint(html) {
+    const el = document.getElementById('print-receipt');
+    const paper = state.settings.printer_paper_width || '80mm';
+    el.className = paper === '58mm' ? 'print-receipt paper-58' : 'print-receipt';
+    el.innerHTML = html;
+    window.print();
+}
+
+function printCustomerReceiptHtml(order) {
+    const bname = state.settings.business_name || 'KolayPOS';
+    const dtStr = new Date(order.closedAt || order.updatedAt || Date.now()).toLocaleString('tr-TR', { dateStyle: 'short', timeStyle: 'short' });
+    const rowsHtml = (order.items || []).map(it => `
+        <div class="pr-row">
+            <span>${it.quantity}x ${escapeHtml(it.name)}</span>
+            <span>${formatMoney(it.unitPrice * it.quantity)}</span>
+        </div>
+        ${it.note ? `<div style="font-size:10px;padding-left:10px;">Not: ${escapeHtml(it.note)}</div>` : ''}
+    `).join('');
+
+    renderReceiptHtmlAndPrint(`
+        <div class="pr-center pr-big">${escapeHtml(bname)}</div>
+        <div class="pr-center">${escapeHtml(order.tableName)} • Fiş #${order.id}</div>
+        <div class="pr-center">${dtStr}</div>
+        <div class="pr-line"></div>
+        ${rowsHtml}
+        <div class="pr-line"></div>
+        <div class="pr-row"><span>Ara Toplam</span><span>${formatMoney(order.subtotal)}</span></div>
+        ${order.discountAmount > 0 ? `<div class="pr-row"><span>Self Servis İnd.</span><span>-${formatMoney(order.discountAmount)}</span></div>` : ''}
+        <div class="pr-row"><span>${order.taxType === 'fixed' ? 'Vergi' : 'KDV (%' + order.taxRate + ')'}</span><span>${formatMoney(order.taxAmount)}</span></div>
+        <div class="pr-line"></div>
+        <div class="pr-row pr-big"><span>TOPLAM</span><span>${formatMoney(order.grandTotal)}</span></div>
+        ${order.paymentMethod ? `<div class="pr-row pr-bold"><span>Ödeme</span><span>${escapeHtml(order.paymentMethod)}</span></div>` : ''}
+        <div class="pr-line"></div>
+        <div class="pr-center" style="margin-top:8px;">Afiyet Olsun!</div>
+    `);
+}
+
+function printKitchenTicketHtml(order, sentItems) {
+    if (!sentItems || sentItems.length === 0) return;
+    const nowStr = new Date().toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const rowsHtml = sentItems.map(it => `
+        <div class="pr-bold" style="margin-top:4px;">${it.quantity}x ${escapeHtml(it.name)}</div>
+        <div style="font-size:10px;">[${escapeHtml(it.station || 'Mutfak')}]</div>
+        ${it.note ? `<div class="pr-bold" style="font-size:11px;padding-left:8px;">&gt;&gt; NOT: ${escapeHtml(it.note)}</div>` : ''}
+    `).join('');
+
+    renderReceiptHtmlAndPrint(`
+        <div class="pr-center pr-bold">MUTFAK SİPARİŞ FİŞİ</div>
+        <div class="pr-center pr-big">${escapeHtml(order.tableName)}</div>
+        <div class="pr-center">Sipariş #${order.id} • ${nowStr}</div>
+        <div class="pr-line"></div>
+        ${rowsHtml}
+        <div class="pr-line"></div>
+    `);
+}
+
+async function printReceipt() {
     const existing = getActiveOrder();
     const items = [...(existing ? existing.items : []), ...state.draftItems];
     if (items.length === 0) {
         toast('Yazdırılacak ürün yok', 'warn');
         return;
+    }
+
+    if (isWindowsAutoPrintEnabled() && existing && state.draftItems.length === 0) {
+        try {
+            const res = await api(`/api/orders/${existing.id}/print`, { method: 'POST', body: '{}' });
+            toast(res.ok ? `🖨️ ${res.message}` : `⚠️ ${res.message}`, res.ok ? 'success' : 'warn');
+            return;
+        } catch (err) {
+            toast(err.message, 'warn');
+        }
     }
 
     const totals = computePreviewTotals();
@@ -886,7 +975,7 @@ function printReceipt() {
         ${it.note ? `<div style="font-size:10px;padding-left:10px;">Not: ${escapeHtml(it.note)}</div>` : ''}
     `).join('');
 
-    document.getElementById('print-receipt').innerHTML = `
+    renderReceiptHtmlAndPrint(`
         <div class="pr-center pr-big">${escapeHtml(bname)}</div>
         <div class="pr-center">${escapeHtml(tableLbl)}</div>
         <div class="pr-center">${nowStr}</div>
@@ -900,9 +989,7 @@ function printReceipt() {
         <div class="pr-row pr-big"><span>TOPLAM</span><span>${formatMoney(totals.grandTotal)}</span></div>
         <div class="pr-line"></div>
         <div class="pr-center" style="margin-top:8px;">Afiyet Olsun!</div>
-    `;
-
-    window.print();
+    `);
 }
 
 // ---------------- 3. MUTFAK EKRANI ----------------
@@ -1005,9 +1092,35 @@ function updateSoundButton() {
 
 // ---------------- 4. AYARLAR & ÖZET ----------------
 async function loadSettingsTabDetails() {
-    await Promise.all([loadSummary(), loadNetworkInfo(), loadFullMenuForManage(), loadServerPanel()]);
+    await Promise.all([loadSummary(), loadNetworkInfo(), loadFullMenuForManage(), loadPrintersList(), loadServerPanel()]);
     populateSettingsInputs();
     renderTablesManageChips();
+}
+
+async function loadPrintersList() {
+    try {
+        const info = await api('/api/printers');
+        state.printersInfo = info || { defaultPrinter: '', printers: [] };
+        const printers = state.printersInfo.printers || [];
+        const defName = state.printersInfo.defaultPrinter ? ` — ${state.printersInfo.defaultPrinter}` : '';
+
+        const fillSelect = (id, defaultLabel, savedVal) => {
+            const sel = document.getElementById(id);
+            if (!sel) return;
+            const opts = [`<option value="">${escapeHtml(defaultLabel)}${id === 'set-printer-name' ? escapeHtml(defName) : ''}</option>`];
+            for (const p of printers) {
+                opts.push(`<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`);
+            }
+            if (savedVal && !printers.includes(savedVal)) {
+                opts.push(`<option value="${escapeHtml(savedVal)}">${escapeHtml(savedVal)} (Çevrimdışı)</option>`);
+            }
+            sel.innerHTML = opts.join('');
+            sel.value = savedVal || '';
+        };
+
+        fillSelect('set-printer-name', '(Varsayılan Windows Yazıcısı)', state.settings.printer_name || '');
+        fillSelect('set-kitchen-printer', '(Kasa Yazıcısı ile Aynı)', state.settings.kitchen_printer_name || '');
+    } catch { }
 }
 
 async function loadSummary() {
@@ -1117,6 +1230,63 @@ function populateSettingsInputs() {
     document.getElementById('set-ss-type').value = state.settings.self_service_discount_type || 'percent';
     document.getElementById('set-ss-val').value = state.settings.self_service_discount_value || '10';
     document.getElementById('set-admin-pin').value = state.settings.admin_pin || '';
+
+    const modeEl = document.getElementById('set-print-mode');
+    if (modeEl) modeEl.value = state.settings.auto_print_mode || 'windows';
+    const paperEl = document.getElementById('set-paper-width');
+    if (paperEl) paperEl.value = state.settings.printer_paper_width || '80mm';
+    const onPayEl = document.getElementById('set-print-on-pay');
+    if (onPayEl) onPayEl.checked = (state.settings.auto_print_on_pay ?? '1') === '1';
+    const onSendEl = document.getElementById('set-print-on-send');
+    if (onSendEl) onSendEl.checked = (state.settings.auto_print_on_send ?? '1') === '1';
+    const prnEl = document.getElementById('set-printer-name');
+    if (prnEl) prnEl.value = state.settings.printer_name || '';
+    const kPrnEl = document.getElementById('set-kitchen-printer');
+    if (kPrnEl) kPrnEl.value = state.settings.kitchen_printer_name || '';
+}
+
+async function savePrinterSettings() {
+    const payload = {
+        auto_print_mode: document.getElementById('set-print-mode').value,
+        printer_paper_width: document.getElementById('set-paper-width').value,
+        auto_print_on_pay: document.getElementById('set-print-on-pay').checked ? '1' : '0',
+        auto_print_on_send: document.getElementById('set-print-on-send').checked ? '1' : '0',
+        printer_name: document.getElementById('set-printer-name').value || '',
+        kitchen_printer_name: document.getElementById('set-kitchen-printer').value || ''
+    };
+    await api('/api/settings', { method: 'POST', body: JSON.stringify(payload) });
+    toast('✅ Yazıcı ayarları kaydedildi!', 'success');
+    await refreshAll(false);
+}
+
+async function testPrinter() {
+    const mode = document.getElementById('set-print-mode')?.value || 'windows';
+    if (mode === 'browser') {
+        renderReceiptHtmlAndPrint(`
+            <div class="pr-center pr-big">${escapeHtml(state.settings.business_name || 'KolayPOS')}</div>
+            <div class="pr-center">YAZICI TEST FİŞİ</div>
+            <div class="pr-line"></div>
+            <div class="pr-row"><span>1x Adana Kebap</span><span>340,00 ₺</span></div>
+            <div class="pr-row"><span>2x Çay</span><span>50,00 ₺</span></div>
+            <div class="pr-line"></div>
+            <div class="pr-row pr-big"><span>TOPLAM</span><span>390,00 ₺</span></div>
+        `);
+        return;
+    }
+
+    try {
+        const res = await api('/api/printers/test', {
+            method: 'POST',
+            body: JSON.stringify({
+                printerName: document.getElementById('set-printer-name')?.value || '',
+                paperWidth: document.getElementById('set-paper-width')?.value || '80mm'
+            })
+        });
+        toast(res.ok ? `🖨️ ${res.message}` : `⚠️ ${res.message}`, res.ok ? 'success' : 'warn');
+        await loadServerPanel();
+    } catch (err) {
+        toast(err.message, 'warn');
+    }
 }
 
 async function saveSettings() {
