@@ -1,3 +1,9 @@
+<img width="1782" height="866" alt="image" src="https://github.com/user-attachments/assets/a347b44c-4a25-4a0f-8a25-8f0838017542" />
+
+
+<img width="1907" height="890" alt="image" src="https://github.com/user-attachments/assets/1d2dbb8a-9673-4a1f-a148-2a23611b26dd" />
+
+
 # KolayPOS — Sade, Mobil Uyumlu Restoran & Kafe POS Sistemi
 
 Küçük ve orta ölçekli restoran, kafe, büfe ve pastaneler için karmaşık kurulum gerektirmeyen; **taşınabilir MariaDB 11.8 LTS**, **Windows Masaüstü & Web Sunucu Kontrol Paneli** ile gelen, telefon, tablet ve bilgisayardan anında kullanılabilen adisyon, mutfak takip ve kasa yönetim sistemi.
